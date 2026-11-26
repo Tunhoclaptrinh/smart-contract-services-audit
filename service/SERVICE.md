@@ -1,4 +1,4 @@
-# Service `service`
+# Service `audit`
 
 Thẻ của service: AI và người đọc tệp này trước khi sửa mã. Chủ service cập nhật nó **trong cùng
 commit** với mã theo luật ở mục 4 của `CLAUDE.md` (CI `pnpm check:docs` nhắc khi quên). Mẫu này nằm
@@ -8,10 +8,11 @@ trong khuôn; `scripts/new-service.sh` điền tên.
 
 | | |
 | --- | --- |
-| Chủ | (tên, tài khoản GitHub) |
-| Cổng mặc định | (xem bảng ở `docs/HE_THONG.md`) |
-| Schema PostgreSQL | `PG_SCHEMA=service` |
-| Gọi qua gateway | `/api/service/...` |
+| Chủ | TV6 (điền tên, tài khoản GitHub) |
+| Cổng mặc định | 3008 (`bootstrapService({ port: 3008 })`; trong compose là 3000) |
+| Database | `audit` (tài khoản `audit`, `infra/postgres-init.sql`), `PG_SCHEMA=audit` |
+| Gọi qua gateway | `/api/v1/audit-entries`, `/api/v1/audit`, `/api/v1/notifications`, `/api/v1/dlq` (`gateway/routes.json` của repo cha) |
+| Thẻ nhiệm vụ | `docs/nhiem-vu/TV6.md` |
 
 ## Sơ đồ mã
 
@@ -39,6 +40,14 @@ Chỉ service này ghi các bảng (collection) dưới đây; service khác h�
 
 | Collection | Ý nghĩa | Khai báo trong `packages/contracts/resources.json`? |
 | --- | --- | --- |
+| audit-copies | Bản sao mục nhật ký của mọi service (chỉ ghi thêm) | chưa |
+| chain-heads | Đầu chuỗi băm của từng service để đối chiếu | chưa |
+| anchor-jobs | Neo đầu chuỗi | chưa |
+| notifications | Thông báo theo người | chưa |
+| processed-messages | Khoá idempotent của consumer | chưa |
+| dlq | Message hỏng | chưa |
+
+Bản dự kiến theo `docs/PHAN_TICH_THIET_KE.md` §3; chủ service sửa khi chốt.
 
 ## Endpoint
 
@@ -46,6 +55,13 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 
 | Phương thức, đường dẫn | Quyền | Lỗi nghiệp vụ |
 | --- | --- | --- |
+| `GET /audit-entries` | kiểm toán, kiểm soát viên | 403 |
+| `GET /audit/verify` | kiểm toán | 403 |
+| `GET /audit/anchors, POST /audit/anchors` | kiểm toán, quản trị | 403 |
+| `GET /notifications, PATCH /notifications/{id}/read` | đã đăng nhập | 404 |
+| `GET /dlq, POST /dlq/{id}/replay` | quản trị | 404, 403 |
+
+Bản dự kiến theo `docs/PHAN_TICH_THIET_KE.md` §6 (chưa làm); `openapi.yaml` là bản chi tiết.
 
 ## Sự kiện
 
