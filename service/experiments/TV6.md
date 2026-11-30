@@ -5,8 +5,8 @@
 - `pnpm test` trong repo audit chạy fixture identity và audit với hai kho file riêng và
   `MemoryBus` của chassis. Ca kiểm dùng relay thật của identity, hai dạng trùng, chuỗi bị sửa,
   một mục lỗi được thử ba lần, thông báo chỉ hiện cho người nhận.
-- `pnpm test` trong frontend chạy các màn audit với MSW. Bộ Postman riêng ở
-  `btl-backend/postman/audit.postman_collection.json` có kiểm tra cả đường thành công lẫn lỗi quyền.
+- `pnpm test` trong frontend chạy các màn audit với MSW. Thư mục `TV6 — Audit` trong collection
+  `btl-backend/postman/smart-contract.postman_collection.json` kiểm tra cả đường thành công lẫn lỗi quyền.
 - Audit lưu bản sao nguyên vẹn theo `(source, data.id)`. Nhật ký nội bộ của audit dùng trực tiếp
   chuỗi local, tránh vòng lặp khi ghi bản sao tạo thêm nhật ký. Neo hiện lưu đầu chuỗi trong kho
   audit, phục vụ đối chiếu khi sửa hoặc cắt bản sao sau đó. Cần nơi chứng thực độc lập để phát hiện
@@ -107,3 +107,31 @@ Thử nghiệm F4 và bảng định lượng thuộc MS 5.4 và 6.2.
 - Stack chính nhận lại hai mục seed gốc đã niêm phong từ PostgreSQL qua RabbitMQ. Kiểm tra đăng nhập
   qua gateway tìm thấy bản sao đúng `requestId`, chuỗi identity hợp lệ và cả 9 ca HTTP audit đạt.
 - Số đo k6 trước đây là smoke và được lưu riêng khỏi bảng kết quả thí nghiệm.
+
+## F4 identity → audit (30/11)
+
+Thử trên stack Docker cách ly với PostgreSQL, RabbitMQ, identity, audit và gateway. Tắt audit,
+đăng nhập 100 lần qua gateway rồi bật audit và đối chiếu từng `requestId`. Lượt thử dùng
+4 request đồng thời và đặt giới hạn đăng nhập 200/phút cho riêng identity fixture.
+
+| Chỉ số | Kết quả |
+| --- | --- |
+| Đăng nhập thành công khi audit tắt | 100/100 |
+| Mục audit nhận lại | 100/100 |
+| Mục bị mất | 0 |
+| Thư vào DLQ trong F4 | 0 |
+| Thư đang chờ khi audit tắt, tại thời điểm lấy mẫu | 132 |
+| Thời gian gửi 100 lượt đăng nhập | 54,86 giây |
+| Thời gian bật audit lại và qua kiểm tra sức khỏe | 8,73 giây |
+| Thời gian chờ đối chiếu đủ bản ghi sau khi audit đã sẵn sàng | 18,56 giây |
+
+Theo lịch nhóm, F4 trên luồng ký và kích hoạt hợp đồng thật sẽ đo sau 04/12 khi signing và
+execution có luồng tích hợp.
+
+## Kiểm tra tích hợp RabbitMQ và Postman (30/11)
+
+- Queue thử `execution.tv6-fixture` đưa sự kiện vào DLQ sau ba lần xử lý thất bại. Audit liệt kê
+  sự kiện, trả HTTP 200 khi replay, rồi RabbitMQ giao lại đúng một lần vào queue gốc.
+- Với sự kiện thử `signing.step_ready`, người có ID lặp trong `data.recipientIds` nhận một thông
+  báo. Người chỉ có ID trong `data.signerId` nhận 0 thông báo.
+- Newman chạy thư mục `TV6 — Audit` qua gateway. Cả 11 request và 20 phép kiểm tra đều đạt.
