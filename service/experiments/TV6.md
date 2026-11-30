@@ -74,13 +74,37 @@ profile tạm và chụp nhật ký, toàn vẹn, DLQ, tổng quan và thông b�
 
 ## Nội dung báo cáo và vấn đáp
 
-### MS 2.4, 4.1 và 4.3
+### MS 2.4 · Đồng bộ và bất đồng bộ
 
-Trang nhật ký gọi audit đồng bộ qua gateway để lấy kết quả phân trang theo quyền. Service nguồn
-ghi mục nhật ký niêm phong cùng giao dịch chính. Relay xử lý riêng và chỉ tiến cursor sau khi
-publish, nên lỗi audit không làm hỏng giao dịch nghiệp vụ. RabbitMQ giao ít nhất một lần. Khi phát
-lại, consumer nhận dạng cùng UUID, còn bản sao dùng cặp nguồn và ID mục gốc để xử lý cả trường hợp
-phong bì có UUID mới.
+```mermaid
+flowchart LR
+    Web -->|HTTP tra cứu| Gateway
+    Gateway -->|HTTP| Identity
+    Gateway -->|HTTP| Audit
+    Identity -.->|audit.entry qua outbox| RabbitMQ
+    Services[Service nghiệp vụ] -.->|audit.entry và sự kiện nghiệp vụ qua outbox| RabbitMQ
+    RabbitMQ -.->|audit.all| Audit
+```
+
+Gateway chờ phản hồi khi web tra cứu. Giao dịch nghiệp vụ hoàn tất sau khi ghi dữ liệu và mục
+audit ở kho của service nguồn. Relay phát sự kiện sang RabbitMQ, rồi audit đọc từ `audit.all`.
+Vì giao dịch nghiệp vụ không chờ audit nhận sự kiện, backlog có thể dồn lại khi audit dừng.
+
+### MS 4.1 · Timeout, thử lại và hành vi khi lỗi
+
+| Đường gọi | Timeout và thử lại | Khi thất bại |
+| --- | --- | --- |
+| Gateway → service | Mặc định 10 giây. Gateway không tự gửi lại. | Gateway trả `503 UPSTREAM_UNAVAILABLE` khi không kết nối được, `504 UPSTREAM_TIMEOUT` khi quá hạn. |
+| Service → service qua `ServiceClient` | Mặc định 3 giây mỗi lần và tối đa hai lần thử lại cho lời gọi idempotent hoặc có khóa chống trùng. | Chassis trả lỗi hạ tầng chuẩn. Service gọi áp dụng trạng thái chờ hoặc bù trừ theo saga. |
+| Outbox → RabbitMQ | Relay thử lại ở chu kỳ tiếp theo khi publish lỗi. | Mục gốc vẫn ở kho service. Relay giữ cursor cho tới khi publish thành công. |
+| RabbitMQ → audit consumer | Handler được thử tối đa ba lần. | Tin lỗi vào DLQ. Người quản trị có thể phát lại vào queue gốc. |
+| Audit → RabbitMQ Management | Tối đa 4 giây mỗi trang khi liệt kê queue. | API DLQ báo `503 DLQ_BROKER_UNAVAILABLE`. |
+
+### MS 4.3 · Bản sao audit và DLQ
+
+RabbitMQ giao ít nhất một lần. Khi phát lại, consumer nhận dạng cùng UUID, còn bản sao dùng cặp
+nguồn và ID mục gốc để xử lý cả trường hợp phong bì có UUID mới. Trang nhật ký lấy bản sao qua API
+phân trang và áp dụng quyền của người đọc.
 
 Audit tính lại SHA-256 trên mục gốc rồi kiểm số thứ tự, liên kết và đầu chuỗi đã neo. Neo Merkle nội bộ
 hữu ích để đối chiếu bản sao. Chứng thực độc lập cần một kho khác để phát hiện khi cả bản sao lẫn neo
