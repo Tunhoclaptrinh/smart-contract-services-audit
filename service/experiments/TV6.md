@@ -114,6 +114,19 @@ Thử trên stack Docker cách ly với PostgreSQL, RabbitMQ, identity, audit v�
 đăng nhập 100 lần qua gateway rồi bật audit và đối chiếu từng `requestId`. Lượt thử dùng
 4 request đồng thời và đặt giới hạn đăng nhập 200/phút cho riêng identity fixture.
 
+Để chạy lại trên Windows hoặc Linux, đặt repo audit, identity và backend cạnh nhau theo tên
+thư mục trong tài liệu nhóm. Cần Node.js 24, Docker Compose và bản backend có cấu hình RabbitMQ
+khai báo trước `audit.all` và `audit.all.dlq`. Từ repo audit, chạy:
+
+```sh
+node service/experiments/identity-f4.mjs
+```
+
+Lệnh mặc định dựng image thử và ghi kết quả vào `.data/tv6-f4-reproduced.json`. Dùng
+`--reuse-images` để dùng lại các image của lượt thử trước. Có thể đổi cổng qua
+`TV6_F4_GATEWAY_PORT` (mặc định 13000) và `TV6_F4_RABBIT_PORT` (mặc định 15673). Các
+container và volume của lượt thử được dọn khi lệnh kết thúc.
+
 | Chỉ số | Kết quả |
 | --- | --- |
 | Đăng nhập thành công khi audit tắt | 100/100 |
@@ -125,6 +138,8 @@ Thử trên stack Docker cách ly với PostgreSQL, RabbitMQ, identity, audit v�
 | Thời gian bật audit lại và qua kiểm tra sức khỏe | 8,73 giây |
 | Thời gian chờ đối chiếu đủ bản ghi sau khi audit đã sẵn sàng | 18,56 giây |
 
+Lượt chạy lại bằng script trong repo xác nhận 100/100 bản ghi, 0 mục mất và 0 thư vào DLQ.
+
 Theo lịch nhóm, F4 trên luồng ký và kích hoạt hợp đồng thật sẽ đo sau 04/12 khi signing và
 execution có luồng tích hợp.
 
@@ -135,3 +150,25 @@ execution có luồng tích hợp.
 - Với sự kiện thử `signing.step_ready`, người có ID lặp trong `data.recipientIds` nhận một thông
   báo. Người chỉ có ID trong `data.signerId` nhận 0 thông báo.
 - Newman chạy thư mục `TV6 — Audit` qua gateway. Cả 11 request và 20 phép kiểm tra đều đạt.
+
+## Phối hợp kiểm tra thông báo và neo độc lập
+
+Nhờ chủ repo thêm `data.recipientIds: string[]` vào các sự kiện thông báo trong phong bì v1.
+Service phát lấy ID tài khoản từ dữ liệu nghiệp vụ và có thể dùng `notifyData` của chassis.
+Danh mục sự kiện thông báo nằm trong `btl-backend/packages/contracts/events.json`.
+
+| Chủ repo | Sự kiện cần đối chiếu khi tích hợp |
+| --- | --- |
+| TV2 · contract | `contract.review_requested`, `contract.agreed` |
+| TV3 · signing | `signing.step_ready`, `contract.activated`, `evidence.verified`, `evidence.rejected` |
+| TV4 · execution | `dispute.opened`, `dispute.resolved` |
+| TV5 · decision và payment | `decision.made`, `payment.settled`, `payment.failed` |
+
+Khi từng service phát sự kiện từ luồng thật, TV6 đối chiếu hai tài khoản qua gateway. Tài khoản
+có ID trong `recipientIds` thấy đúng một thông báo theo sự kiện. Tài khoản ngoài danh sách thấy
+0. Ghi lại loại sự kiện và ID tương quan để kiểm tra lại.
+
+Để ghép neo độc lập, TV3 cần bàn giao hợp đồng `POST /attestations`, dữ liệu chính xác được ký,
+định dạng chữ ký, cách lấy khóa công khai và cách tra khóa theo mã khóa nếu có luân chuyển.
+Sau khi ghép, TV6 kiểm tra chữ ký đúng, đầu chuỗi bị đổi, chữ ký bị đổi và khóa sai. Lưu cùng neo
+thông tin cần thiết để verify lại sau khi signing đổi khóa.
