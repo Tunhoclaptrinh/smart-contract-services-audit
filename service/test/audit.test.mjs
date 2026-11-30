@@ -50,7 +50,14 @@ test("TV6 audit service with a real file repository and the chassis MemoryBus", 
   await repo.init();
   const bus = new MemoryBus();
   const audit = new AuditService(repo);
-  await audit.start(bus);
+  await audit.start(bus, async () =>
+    [
+      "audit.all",
+      "audit.all.dlq",
+      "execution.contracts",
+      "execution.contracts.dlq",
+    ].map((name) => ({ name })),
+  );
   t.after(() => audit.onApplicationShutdown());
 
   await t.test(
@@ -165,10 +172,7 @@ test("TV6 audit service with a real file repository and the chassis MemoryBus", 
       const dead = (await audit.listDeadLetters({})).items[0];
       assert.equal(dead.eventId, bad.id);
       assert.equal(dead.attempts, 3);
-      await assert.rejects(
-        audit.replayDeadLetter(dead.id),
-        /DLQ_REPLAY_UNAVAILABLE/,
-      );
+      assert.equal((await audit.replayDeadLetter(dead.id)).queue, "audit.all");
       await assert.rejects(
         audit.replayDeadLetter("absent"),
         /DLQ_MESSAGE_NOT_FOUND/,
@@ -179,10 +183,23 @@ test("TV6 audit service with a real file repository and the chassis MemoryBus", 
         source: "signing",
         organizationId: "B010",
         subject: { resource: "signing-sessions", id: "session1" },
-        data: { signerId: signer.id },
+        data: {
+          signerId: "ignored",
+          recipientIds: [signer.id, "another-signer", signer.id],
+        },
       });
       await bus.publish(notify);
       await bus.publish(notify);
+      await bus.publish(newEvent({ ...notify, data: { signerId: signer.id } }));
+      assert.equal(
+        (await audit.listNotifications({ ...signer, id: "another-signer" }, {}))
+          .total,
+        1,
+      );
+      assert.equal(
+        (await audit.listNotifications({ ...signer, id: "ignored" }, {})).total,
+        0,
+      );
       const inbox = await audit.listNotifications(signer, {});
       assert.equal(inbox.total, 1);
       assert.equal(inbox.items[0].readAt, null);
@@ -191,17 +208,58 @@ test("TV6 audit service with a real file repository and the chassis MemoryBus", 
       assert.equal((await audit.overview(signer)).deadLetters, null);
       assert.equal((await audit.listNotifications(controller, {})).total, 0);
       await assert.rejects(
-        audit.readNotification(controller, notify.id),
+        audit.readNotification(controller, inbox.items[0].id),
         /NOTIFICATION_NOT_FOUND/,
       );
-      const read = await audit.readNotification(signer, notify.id);
+      const read = await audit.readNotification(signer, inbox.items[0].id);
       assert.ok(read.readAt);
       assert.equal(
-        (await audit.readNotification(signer, notify.id)).readAt,
+        (await audit.readNotification(signer, inbox.items[0].id)).readAt,
         read.readAt,
       );
       assert.equal((await audit.overview(signer)).unreadNotifications, 0);
       assert.ok((await repo.list("notifications"))[0].simulatedEmailAt);
+    },
+  );
+  await t.test(
+    "discovers execution DLQ and replays only to the original queue",
+    async () => {
+      let allowed = false;
+      let processed = 0;
+      await bus.subscribe(
+        "execution.contracts",
+        ["contract.activated"],
+        async () => {
+          if (!allowed) throw new Error("EXECUTION_UNAVAILABLE");
+          processed++;
+        },
+      );
+      const event = newEvent({
+        type: "contract.activated",
+        source: "signing",
+        subject: { resource: "contracts", id: "test" },
+        data: {},
+      });
+      await bus.publish(event);
+      const entry = (await audit.listDeadLetters({})).items.find(
+        (item) => item.queue === "execution.contracts",
+      );
+      assert.ok(entry?.replayable);
+      assert.equal(entry.eventId, event.id);
+      const published = bus.published.length;
+      allowed = true;
+      assert.equal(
+        (await audit.replayDeadLetter(entry.id)).queue,
+        "execution.contracts",
+      );
+      assert.equal(bus.published.length, published);
+      assert.equal(processed, 1);
+      assert.equal(
+        (await audit.listDeadLetters({})).items.some(
+          (row) => row.id === entry.id,
+        ),
+        false,
+      );
     },
   );
 });

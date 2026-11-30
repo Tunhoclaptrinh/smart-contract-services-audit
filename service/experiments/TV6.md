@@ -39,10 +39,6 @@ k6 run --summary-export f4-baseline.json service/experiments/audit.k6.js
 | Baseline | | | | | |
 | F4 | | | | | |
 
-Smoke k6 local trên `GET /audit-entries` với hai VU trong năm giây đạt 10/10 request,
-tỷ lệ lỗi 0% và p95 25,35 ms. Lượt này kiểm tra script tải và API trên fixture. Số liệu
-F4 với execution tắt rồi bật lại được ghi ở bảng sau khi chạy stack.
-
 ## Lighthouse
 
 Lấy hai bản web build cùng dữ liệu, thiết bị và cấu hình mạng. Mở cùng trang tổng quan với phiên
@@ -76,7 +72,6 @@ node src/features/audit/tools/screenshots.mjs
 Đặt `WEB_URL` nếu web dùng cổng khác và `SCREENSHOT_DIR` để đổi thư mục đích. Script dùng
 profile tạm và chụp nhật ký, toàn vẹn, DLQ, tổng quan và thông báo.
 
-
 ## Nội dung báo cáo và vấn đáp
 
 ### MS 2.4, 4.1 và 4.3
@@ -93,8 +88,8 @@ cùng bị chỉnh sửa. Kiểm soát viên chỉ đọc bản tóm tắt thu�
 chuỗi toàn hệ thống. Thông báo chỉ trả về cho người nhận.
 
 Handler lỗi được thử ba lần. Lỗi cuối cùng được ghi metadata và broker đưa message vào DLQ để các
-mục sau tiếp tục. TV1 cần chốt thao tác xác nhận publish thành công vào đúng queue và xác nhận bỏ
-mục DLQ cũ khi replay. Thử nghiệm F4 và bảng định lượng thuộc MS 5.4 và 6.2.
+mục sau tiếp tục. Chassis phát lại vào đúng queue gốc và xác nhận publish trước khi bỏ mục DLQ cũ.
+Thử nghiệm F4 và bảng định lượng thuộc MS 5.4 và 6.2.
 
 ### Kết quả kiểm thử độc lập
 
@@ -108,9 +103,7 @@ mục DLQ cũ khi replay. Thử nghiệm F4 và bảng định lượng thuộc 
 - Gateway báo cả bảy upstream hoạt động. Health của audit xác nhận driver PostgreSQL và RabbitMQ
   có một consumer cho `audit.all`.
 - Hai mục seed đầu của identity bị hụt ở lần chạy đầu vì publisher chạy trước khi hàng đợi audit
-  được bind. Compose nay đợi RabbitMQ mở cổng và đợi audit healthy trước khi khởi động các service
-  phát. Ở stack cách ly với volume mới, audit nhận đủ chuỗi seed `[1, 2]`.
+  được bind. RabbitMQ base khai báo sẵn hàng đợi từ definitions. Service phát chỉ cần broker healthy.
 - Stack chính nhận lại hai mục seed gốc đã niêm phong từ PostgreSQL qua RabbitMQ. Kiểm tra đăng nhập
   qua gateway tìm thấy bản sao đúng `requestId`, chuỗi identity hợp lệ và cả 9 ca HTTP audit đạt.
-- Smoke k6 qua gateway Docker với 2 VU trong 5 giây đạt 10/10 request, tỷ lệ lỗi 0%, p95 39,57 ms.
-  F4 vẫn cần luồng ký và kích hoạt hợp đồng thật của signing và execution.
+- Số đo k6 trước đây là smoke và được lưu riêng khỏi bảng kết quả thí nghiệm.

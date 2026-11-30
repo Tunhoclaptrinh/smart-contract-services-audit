@@ -77,6 +77,9 @@ paths:
                           auditEntries: { type: [integer, "null"], minimum: 0 }
                           deadLetters: { type: [integer, "null"], minimum: 0 }
         "401": { $ref: "#/components/responses/Unauthenticated" }
+        "503":
+          $ref: "#/components/responses/Problem"
+          description: DLQ_BROKER_UNAVAILABLE
   /audit/verify:
     get:
       tags: [audit]
@@ -211,7 +214,7 @@ paths:
       tags: [dlq]
       operationId: listDeadLetters
       summary: List parked deliveries
-      description: SYSTEM_ADMIN only. Lists final v1 audit consumer failures recorded by this service.
+      description: SYSTEM_ADMIN only. Lists metadata from the broker dead-letter queues in the configured virtual host (up to 1000 entries per queue).
       parameters:
         - $ref: "#/components/parameters/Page"
         - $ref: "#/components/parameters/Limit"
@@ -232,11 +235,15 @@ paths:
                                 type: array
                                 items:
                                   { $ref: "#/components/schemas/DeadLetter" }
+                              truncated: { type: boolean }
         "400":
           $ref: "#/components/responses/Problem"
           description: INVALID_PAGINATION
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "503":
+          $ref: "#/components/responses/Problem"
+          description: DLQ_BROKER_UNAVAILABLE
   /dlq/{id}/replay:
     post:
       tags: [dlq]
@@ -270,10 +277,10 @@ paths:
           description: DLQ_MESSAGE_NOT_FOUND
         "409":
           $ref: "#/components/responses/Problem"
-          description: DLQ_MESSAGE_NOT_REPLAYABLE when the parked payload is not a valid event
+          description: DLQ_MESSAGE_NOT_REPLAYABLE when the original queue is missing
         "503":
           $ref: "#/components/responses/Problem"
-          description: DLQ_REPLAY_UNAVAILABLE while the broker replay adapter is unavailable
+          description: DLQ_BROKER_UNAVAILABLE
 components:
   securitySchemes:
     bearer:
@@ -438,8 +445,8 @@ components:
             description: Stable identifier of the parked delivery,
           }
         queue: { type: string, description: Original consumer queue }
-        eventId: { type: [string, "null"], format: uuid }
+        eventId: { type: [string, "null"] }
         eventType: { type: [string, "null"] }
         attempts: { type: integer, minimum: 0 }
-        parkedAt: { type: string, format: date-time }
+        parkedAt: { type: [string, "null"], format: date-time }
         replayable: { type: boolean }
