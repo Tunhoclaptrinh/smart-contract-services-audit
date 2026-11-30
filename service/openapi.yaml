@@ -1,0 +1,445 @@
+openapi: 3.1.0
+info:
+  title: audit
+  version: 0.1.0
+  description: >
+    Draft for review. Central audit journal, per-service chain verification, anchors,
+    in-app notifications and the dead-letter queue. Successful responses use the shared
+    success envelope. Errors use application/problem+json with a machine-readable code.
+servers:
+  - url: http://127.0.0.1:3000/api/v1
+    description: Gateway
+  - url: http://127.0.0.1:3008/api/v1
+    description: Audit service (development)
+security:
+  - bearer: []
+tags:
+  - name: audit
+  - name: notifications
+  - name: dlq
+paths:
+  /audit-entries:
+    get:
+      tags: [audit]
+      operationId: listAuditEntries
+      summary: List audit records
+      description: >
+        AUDITOR may read across organizations. ADMIN_AUDITOR may read entries in the
+        caller's organization. Returns a digest of each entry ordered newest first.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - name: source
+          in: query
+          schema: { $ref: "#/components/schemas/ServiceName" }
+      responses:
+        "200":
+          description: Audit entries in the caller's scope
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/Page"
+                          - properties:
+                              items:
+                                type: array
+                                items:
+                                  { $ref: "#/components/schemas/AuditEntry" }
+        "400":
+          $ref: "#/components/responses/Problem"
+          description: INVALID_PAGINATION or INVALID_OPTION for an unknown source
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /audit/overview:
+    get:
+      tags: [audit]
+      operationId: getAuditOverview
+      summary: Get overview counts within the caller's scope
+      responses:
+        "200":
+          description: Personal unread count and authorized audit or DLQ counts
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: object
+                        required:
+                          [unreadNotifications, auditEntries, deadLetters]
+                        properties:
+                          unreadNotifications: { type: integer, minimum: 0 }
+                          auditEntries: { type: [integer, "null"], minimum: 0 }
+                          deadLetters: { type: [integer, "null"], minimum: 0 }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /audit/verify:
+    get:
+      tags: [audit]
+      operationId: verifyAuditChains
+      summary: Verify the replicated audit chains
+      description: >
+        AUDITOR only. Recompute the chains and compare against recorded anchors
+        when available. A broken chain is reported in the 200 response.
+      responses:
+        "200":
+          description: Verification results by source service
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: object
+                        required: [chains]
+                        properties:
+                          chains:
+                            type: array
+                            items: { $ref: "#/components/schemas/ChainReport" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /audit/anchors:
+    get:
+      tags: [audit]
+      operationId: listAuditAnchors
+      summary: List audit chain anchors
+      description: AUDITOR and SYSTEM_ADMIN may read anchors.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Audit anchors, newest first
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/Page"
+                          - properties:
+                              items:
+                                type: array
+                                items: { $ref: "#/components/schemas/Anchor" }
+        "400":
+          $ref: "#/components/responses/Problem"
+          description: INVALID_PAGINATION
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [audit]
+      operationId: createAuditAnchor
+      summary: Create an anchor for the current audit chain heads
+      description: SYSTEM_ADMIN only. Saves an internal snapshot of the current chain heads.
+      responses:
+        "201":
+          description: Created anchor
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data: { $ref: "#/components/schemas/Anchor" }
+        "409":
+          $ref: "#/components/responses/Problem"
+          description: AUDIT_CHAIN_EMPTY or AUDIT_CHAIN_INVALID
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /notifications:
+    get:
+      tags: [notifications]
+      operationId: listNotifications
+      summary: List the signed-in user's notifications
+      description: The authenticated user determines the recipient. Sorted newest first.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: User's notifications, with an empty list when there are none
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/Page"
+                          - properties:
+                              items:
+                                type: array
+                                items:
+                                  { $ref: "#/components/schemas/Notification" }
+        "400":
+          $ref: "#/components/responses/Problem"
+          description: INVALID_PAGINATION
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+  /notifications/{id}/read:
+    patch:
+      tags: [notifications]
+      operationId: readNotification
+      summary: Mark one notification as read
+      description: >
+        Only the recipient can mark it as read. Repeating the request keeps the original readAt.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Notification with readAt set
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data: { $ref: "#/components/schemas/Notification" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "404":
+          $ref: "#/components/responses/Problem"
+          description: NOTIFICATION_NOT_FOUND when the id is missing or belongs to another user
+  /dlq:
+    get:
+      tags: [dlq]
+      operationId: listDeadLetters
+      summary: List parked deliveries
+      description: SYSTEM_ADMIN only. Lists final v1 audit consumer failures recorded by this service.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Parked deliveries
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/Page"
+                          - properties:
+                              items:
+                                type: array
+                                items:
+                                  { $ref: "#/components/schemas/DeadLetter" }
+        "400":
+          $ref: "#/components/responses/Problem"
+          description: INVALID_PAGINATION
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /dlq/{id}/replay:
+    post:
+      tags: [dlq]
+      operationId: replayDeadLetter
+      summary: Requeue one parked delivery
+      description: >
+        SYSTEM_ADMIN only. The id identifies the parked delivery, including when another queue
+        failed on the same event. Replay targets the original consumer queue and preserves the
+        event id. Success confirms requeueing; consumers process the delivery asynchronously.
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Requeued delivery
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: object
+                        required: [id, queue]
+                        properties:
+                          id: { type: string }
+                          queue: { type: string }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          $ref: "#/components/responses/Problem"
+          description: DLQ_MESSAGE_NOT_FOUND
+        "409":
+          $ref: "#/components/responses/Problem"
+          description: DLQ_MESSAGE_NOT_REPLAYABLE when the parked payload is not a valid event
+        "503":
+          $ref: "#/components/responses/Problem"
+          description: DLQ_REPLAY_UNAVAILABLE while the broker replay adapter is unavailable
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Identity access token
+  parameters:
+    Page:
+      in: query
+      name: page
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      in: query
+      name: limit
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Id:
+      in: path
+      name: id
+      required: true
+      schema: { type: string, minLength: 1 }
+  responses:
+    Problem:
+      description: Request failed
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unauthenticated:
+      $ref: "#/components/responses/Problem"
+      description: AUTHENTICATION_REQUIRED or INVALID_SESSION
+    Forbidden:
+      $ref: "#/components/responses/Problem"
+      description: PERMISSION_DENIED
+  schemas:
+    Success:
+      type: object
+      required: [success, data, requestId]
+      properties:
+        success: { const: true }
+        data: {}
+        requestId: { type: string }
+    Problem:
+      type: object
+      required: [type, title, status, detail, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        instance: { type: string }
+        traceId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string }
+              code: { type: string }
+    Page:
+      type: object
+      required: [items, total, page, limit, totalPages]
+      properties:
+        items: { type: array }
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        totalPages: { type: integer, minimum: 0 }
+    ServiceName:
+      type: string
+      enum: [identity, contract, signing, execution, decision, payment, audit]
+    Hash:
+      type: string
+      pattern: "^[a-f0-9]{64}$"
+    AuditEntry:
+      type: object
+      required:
+        [id, source, seq, prevHash, hash, action, resource, recordId, createdAt]
+      properties:
+        id:
+          {
+            type: string,
+            description: Id of the original entry within its source,
+          }
+        source: { $ref: "#/components/schemas/ServiceName" }
+        seq: { type: integer, minimum: 1 }
+        prevHash: { $ref: "#/components/schemas/Hash" }
+        hash: { $ref: "#/components/schemas/Hash" }
+        action: { type: string }
+        resource: { type: string }
+        recordId: { type: string }
+        createdAt: { type: string, format: date-time }
+        requestId:
+          {
+            type: [string, "null"],
+            description: Id from the original audited request,
+          }
+    ChainHead:
+      type: object
+      required: [seq, hash]
+      properties:
+        seq: { type: integer, minimum: 1 }
+        hash: { $ref: "#/components/schemas/Hash" }
+    ChainReport:
+      type: object
+      required: [source, ok, sealed, unsealed, head, firstBroken, anchor]
+      properties:
+        source: { $ref: "#/components/schemas/ServiceName" }
+        ok: { type: boolean }
+        sealed: { type: integer, minimum: 0 }
+        unsealed: { type: integer, minimum: 0 }
+        head:
+          anyOf:
+            - $ref: "#/components/schemas/ChainHead"
+            - type: "null"
+        firstBroken:
+          type: [object, "null"]
+          required: [id, seq, problem]
+          properties:
+            id: { type: string }
+            seq: { type: integer, minimum: 1 }
+            problem: { enum: [SEQUENCE_GAP, LINK_BROKEN, CONTENT_CHANGED] }
+        anchor: { enum: [MATCH, MISMATCH, NOT_FOUND, null] }
+    Anchor:
+      type: object
+      required: [id, createdAt, heads]
+      properties:
+        id: { type: string }
+        createdAt: { type: string, format: date-time }
+        heads:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/ChainHead"
+              - type: object
+                required: [source]
+                properties:
+                  source: { $ref: "#/components/schemas/ServiceName" }
+                  merkleRoot: { $ref: "#/components/schemas/Hash" }
+    Notification:
+      type: object
+      required: [id, type, subject, createdAt, readAt]
+      properties:
+        id: { type: string }
+        type: { type: string, description: Event type used for localization }
+        subject:
+          type: object
+          required: [resource, id]
+          properties:
+            resource: { type: string }
+            id: { type: string }
+        createdAt: { type: string, format: date-time }
+        readAt: { type: [string, "null"], format: date-time }
+    DeadLetter:
+      type: object
+      required: [id, queue, eventId, eventType, attempts, parkedAt, replayable]
+      properties:
+        id:
+          {
+            type: string,
+            description: Stable identifier of the parked delivery,
+          }
+        queue: { type: string, description: Original consumer queue }
+        eventId: { type: [string, "null"], format: uuid }
+        eventType: { type: [string, "null"] }
+        attempts: { type: integer, minimum: 0 }
+        parkedAt: { type: string, format: date-time }
+        replayable: { type: boolean }
