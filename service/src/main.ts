@@ -11,15 +11,20 @@ import {
   RolesGuard,
 } from "@sc/nest-common";
 
-/**
- * Service template. A service repository replaces this module with its own controllers and
- * providers; the chassis (@sc/nest-common) gives it storage, CRUD, errors and startup.
- */
+import { AuditController } from "./audit-controller";
+import { AuditService } from "./audit-service";
+
 @Module({
-  controllers: [HealthController, BaseController, PermissionsController],
+  controllers: [
+    HealthController,
+    BaseController,
+    PermissionsController,
+    AuditController,
+  ],
   providers: [
     Repository,
     BaseService,
+    AuditService,
     // Order matters: the token sets req.user, then roles and permissions are checked.
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
@@ -27,4 +32,9 @@ import {
 })
 class ServiceModule {}
 
-void bootstrapService({ module: ServiceModule, name: "audit", port: 3008 });
+void bootstrapService({
+  module: ServiceModule,
+  name: "audit",
+  port: 3008,
+  beforeListen: (app) => app.get(AuditService).start(),
+});
