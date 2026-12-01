@@ -110,7 +110,7 @@ Toán tử theo kiểu: chuỗi `eq ne in nin contains startsWith isNull`; số 
 | ≥ 1 Exception Filter | `AllExceptionsFilter` |
 | Kiểm nhiều lớp | pipe (hình dạng) → `BaseService` (luật trường, tham chiếu, trùng, quyền, phạm vi) |
 | Phân trang máy chủ (LT-04) | `GET /resources/:r` (`limit` ≤ 100) |
-| Schema dùng chung web–server (đề 4) | `GET /resources` + `fieldProblem` cùng bản ở `@codecash/contracts` |
+| Schema dùng chung web–server (đề 4) | `GET /resources` + `fieldProblem` cùng bản ở `@scw/contracts` |
 
 ## Test
 
