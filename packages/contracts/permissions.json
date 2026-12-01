@@ -558,23 +558,6 @@
       ]
     },
     {
-      "key": "audit-service",
-      "permissions": [
-        {
-          "key": "audit-entries:read",
-          "grants": { "AUDITOR": "all", "ADMIN_AUDITOR": "org" }
-        },
-        {
-          "key": "audit-entries:verify",
-          "grants": { "AUDITOR": "all" }
-        },
-        {
-          "key": "dlq:manage",
-          "grants": { "SYSTEM_ADMIN": "all" }
-        }
-      ]
-    },
-    {
       "key": "trust",
       "permissions": [
         {
