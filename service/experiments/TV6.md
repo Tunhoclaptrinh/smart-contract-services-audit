@@ -212,4 +212,10 @@ thông tin cần thiết để verify lại sau khi signing đổi khóa.
 - Bộ test audit đạt cả 6 ca và smoke HTTP. Bộ chassis đạt 65/69 ca, 4 ca cần hạ tầng được bỏ qua.
   Ca `deduplicates activated contracts by package identity and parks an invalid event` của
   execution đạt với `MemoryBus`, xác nhận phát trùng vẫn chỉ nhập một hợp đồng và một mốc, còn
-  gói sai vào DLQ. Phép thử ghép qua RabbitMQ đang chờ Docker Linux engine sẵn sàng.
+  gói sai vào DLQ.
+- Chạy lại trên Docker với RabbitMQ, PostgreSQL, gateway, identity, execution và audit. Gói
+  `contract.activated` lỗi vào `execution.contracts.dlq` sau ba lần xử lý và xuất hiện qua
+  `GET /dlq`. Gói thử hợp lệ được phát lặp, execution vẫn chỉ nhập một mốc với
+  `plannedVnd = "900000000000000001"` và audit nhận đúng một mục `IMPORT_SIGNED_CONTRACT`.
+  Người có ID lặp trong `data.recipientIds` nhận một thông báo, tài khoản ngoài danh sách nhận 0.
+  Lượt này dùng gói sự kiện thử. F4 trên luồng ký và kích hoạt hợp đồng thật vẫn theo lịch nhóm.
