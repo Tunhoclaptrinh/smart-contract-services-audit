@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  HttpCode,
   Inject,
   Param,
   Patch,
@@ -67,6 +68,7 @@ export class AuditController {
   }
 
   @Post("dlq/:id/replay")
+  @HttpCode(200)
   @RequirePermission("dlq:manage")
   replay(@Param("id") id: string) {
     return this.audit.replayDeadLetter(id);

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { AUDIT_QUEUE, brokerQueues } from "./broker-queues";
 import {
   BadRequestException,
   ConflictException,
@@ -16,7 +17,6 @@ import {
   consume,
   createBus,
   entryHash,
-  MAX_ATTEMPTS,
   merkleRoot,
   scopeOf,
   parsePage,
@@ -39,11 +39,10 @@ const SOURCES: readonly ServiceName[] = [
   "audit",
 ];
 const HASH = /^[a-f0-9]{64}$/;
-const QUEUE = "audit.all";
+
 const COPY = "audit-copies";
 const ANCHORS = "anchor-jobs";
 const NOTIFICATIONS = "notifications";
-const DEAD = "dlq";
 
 interface Copy extends RecordEntity {
   source: ServiceName;
@@ -64,12 +63,6 @@ export interface AnchorHead {
 }
 interface Anchor extends RecordEntity {
   heads: AnchorHead[];
-}
-interface DeadLetter extends RecordEntity {
-  queue: string;
-  eventId: string;
-  eventType: string;
-  attempts: number;
 }
 
 function row(id: string, at = new Date().toISOString()): RecordEntity {
@@ -130,23 +123,17 @@ function publicNotification({
 @Injectable()
 export class AuditService implements OnApplicationShutdown {
   private bus?: EventBus;
+  private readBrokerQueues = brokerQueues;
   constructor(@Inject(Repository) private readonly repo: Repository) {}
 
-  async start(bus: EventBus = createBus()) {
+  async start(bus: EventBus = createBus(), readQueues = brokerQueues) {
     this.bus = bus;
+    this.readBrokerQueues = readQueues;
     try {
       await consume(bus, this.repo, {
-        queue: QUEUE,
+        queue: AUDIT_QUEUE,
         types: ["#"],
-        handle: async (event, attempt) => {
-          try {
-            await this.receive(event);
-          } catch (error) {
-            if (attempt === MAX_ATTEMPTS)
-              await this.recordDeadLetter(event, attempt);
-            throw error;
-          }
-        },
+        handle: (event) => this.receive(event),
       });
     } catch (error) {
       await bus.close();
@@ -183,44 +170,40 @@ export class AuditService implements OnApplicationShutdown {
       });
       return;
     }
-    // signing.step_ready v1 is the shared event that identifies a person directly.
+    if (event.version !== 1 || event.data.recipientIds === undefined) return;
+    const recipients = event.data.recipientIds;
     if (
-      event.type !== "signing.step_ready" ||
-      event.source !== "signing" ||
-      event.version !== 1
+      !Array.isArray(recipients) ||
+      recipients.some(
+        (id) => typeof id !== "string" || id.trim() === "" || id.trim() !== id,
+      )
     )
-      return;
-    const recipientId = event.data.signerId;
-    if (typeof recipientId !== "string" || !recipientId.trim())
       throw new Error("INVALID_NOTIFICATION_RECIPIENT");
+    if (!recipients.length) return;
     if (!Number.isFinite(Date.parse(event.occurredAt)))
       throw new Error("INVALID_EVENT_DATE");
     await this.repo.mutate(NOTIFICATIONS, (items) => {
-      if (items.some((item) => item.id === event.id)) return;
-      const entry: Notification = {
-        ...row(event.id, event.occurredAt),
-        recipientId,
-        organizationId: event.organizationId,
-        type: event.type,
-        subject: event.subject,
-        readAt: null,
-        simulatedEmailAt: new Date().toISOString(),
-      };
-      items.push(entry);
-    });
-  }
-
-  private async recordDeadLetter(event: EventEnvelope, attempts: number) {
-    const id = JSON.stringify([QUEUE, event.id]);
-    await this.repo.mutate(DEAD, (items) => {
-      if (!items.some((item) => item.id === id))
-        items.push({
-          ...row(id),
-          queue: QUEUE,
-          eventId: event.id,
-          eventType: event.type,
-          attempts,
-        } satisfies DeadLetter);
+      for (const recipientId of new Set(recipients)) {
+        const id = event.id + ":" + recipientId;
+        if (
+          items.some(
+            (item) =>
+              item.id === id ||
+              (item.id === event.id && item.recipientId === recipientId),
+          )
+        )
+          continue;
+        const entry: Notification = {
+          ...row(id, event.occurredAt),
+          recipientId,
+          organizationId: event.organizationId,
+          type: event.type,
+          subject: event.subject,
+          readAt: null,
+          simulatedEmailAt: new Date().toISOString(),
+        };
+        items.push(entry);
+      }
     });
   }
 
@@ -388,31 +371,100 @@ export class AuditService implements OnApplicationShutdown {
         ? (await this.listEntries(actor, { limit: 1 })).total
         : null,
       deadLetters: scopeOf(actor.role, "dlq:manage")
-        ? (await this.repo.list(DEAD)).length
+        ? await this.countDeadLetters()
         : null,
     };
   }
 
-  async listDeadLetters(query: Record<string, unknown>) {
-    return page(
-      ((await this.repo.list(DEAD)) as DeadLetter[])
-        .sort(newest)
-        .map(({ id, queue, eventId, eventType, attempts, createdAt }) => ({
-          id,
-          queue,
-          eventId,
-          eventType,
-          attempts,
-          parkedAt: createdAt,
-          replayable: false,
-        })),
-      query,
-    );
+  private async queueCatalog() {
+    try {
+      return await this.readBrokerQueues();
+    } catch {
+      throw new ServiceUnavailableException("DLQ_BROKER_UNAVAILABLE");
+    }
   }
 
-  async replayDeadLetter(id: string): Promise<never> {
-    if (!(await this.repo.list(DEAD)).some((item) => item.id === id))
+  private async countDeadLetters() {
+    const queues = (await this.queueCatalog()).filter(({ name }) =>
+      name.endsWith(".dlq"),
+    );
+    const counts = await Promise.all(
+      queues.map(
+        async ({ name, messages }) =>
+          messages ??
+          (
+            await this.brokerCall((bus) =>
+              bus.listDead(name.slice(0, -4), 1000),
+            )
+          ).length,
+      ),
+    );
+    return counts.reduce((total, count) => total + count, 0);
+  }
+
+  private async brokerCall<T>(operation: (bus: EventBus) => Promise<T>) {
+    if (!this.bus)
+      throw new ServiceUnavailableException("DLQ_BROKER_UNAVAILABLE");
+    try {
+      return await operation(this.bus);
+    } catch {
+      throw new ServiceUnavailableException("DLQ_BROKER_UNAVAILABLE");
+    }
+  }
+
+  async listDeadLetters(query: Record<string, unknown>) {
+    parsePage(query);
+    const catalog = await this.queueCatalog();
+    const names = new Set(catalog.map(({ name }) => name));
+    const deadQueues = catalog.filter(({ name }) => name.endsWith(".dlq"));
+    const items = [];
+    for (const { name } of deadQueues) {
+      const queue = name.slice(0, -4);
+      const entries = await this.brokerCall((bus) => bus.listDead(queue, 1000));
+      for (const [index, entry] of entries.entries()) {
+        items.push({
+          id: JSON.stringify(
+            entry.id ? [queue, entry.id] : [queue, null, index],
+          ),
+          queue,
+          eventId: entry.id || null,
+          eventType: entry.type,
+          attempts: entry.attempts,
+          parkedAt: null,
+          replayable: Boolean(entry.id) && names.has(queue),
+        });
+      }
+    }
+    return {
+      ...page(items, query),
+      truncated: deadQueues.some(({ messages }) => (messages ?? 0) > 1000),
+    };
+  }
+
+  async replayDeadLetter(id: string) {
+    let queue: string;
+    let message: string;
+    try {
+      const key: unknown = JSON.parse(id);
+      if (
+        !Array.isArray(key) ||
+        key.length !== 2 ||
+        key.some((part) => typeof part !== "string" || !part)
+      )
+        throw new Error("Invalid DLQ identifier");
+      [queue, message] = key;
+    } catch {
       throw new NotFoundException("DLQ_MESSAGE_NOT_FOUND");
-    throw new ServiceUnavailableException("DLQ_REPLAY_UNAVAILABLE");
+    }
+    const names = new Set((await this.queueCatalog()).map(({ name }) => name));
+    if (!names.has(queue + ".dlq"))
+      throw new NotFoundException("DLQ_MESSAGE_NOT_FOUND");
+    if (!names.has(queue))
+      throw new ConflictException("DLQ_MESSAGE_NOT_REPLAYABLE");
+    const found = await this.brokerCall((bus) =>
+      bus.replayDead(queue, message),
+    );
+    if (!found) throw new NotFoundException("DLQ_MESSAGE_NOT_FOUND");
+    return { id, queue };
   }
 }
