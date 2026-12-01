@@ -209,3 +209,7 @@ thông tin cần thiết để verify lại sau khi signing đổi khóa.
 - Các lượt phát `contract.review_requested`, `contract.agreed`, `signing.step_ready` và
   `contract.activated` đã có trong code nguồn hiện tại. TV2 và TV3 cần bổ sung `data.recipientIds`
   để TV6 kiểm tra thông báo trên luồng thật. Signing `main` chưa có `POST /attestations`.
+- Bộ test audit đạt cả 6 ca và smoke HTTP. Bộ chassis đạt 65/69 ca, 4 ca cần hạ tầng được bỏ qua.
+  Ca `deduplicates activated contracts by package identity and parks an invalid event` của
+  execution đạt với `MemoryBus`, xác nhận phát trùng vẫn chỉ nhập một hợp đồng và một mốc, còn
+  gói sai vào DLQ. Phép thử ghép qua RabbitMQ đang chờ Docker Linux engine sẵn sàng.
