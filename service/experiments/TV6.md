@@ -45,6 +45,7 @@ k6 run --summary-export f4-baseline.json service/experiments/audit.k6.js
 | Lần | Hợp đồng dự kiến | Hợp đồng đã vào execution | Số thiếu | Lỗi vào DLQ | p95 |
 | --- | --- | --- | --- | --- | --- |
 | Baseline E2E (01/12) | 1 | 1 | 0 | Chưa đo | Chưa đo |
+| Baseline bằng công cụ tự động (01/12) | 1 | 1 | 0 | 0 tin tăng thêm | Chưa đo |
 | F4 | | | | | |
 
 ## Lighthouse
@@ -173,6 +174,28 @@ container và volume của lượt thử được dọn khi lệnh kết thúc.
 Lượt chạy lại bằng script trong repo xác nhận 100/100 bản ghi, 0 mục mất và 0 thư vào DLQ.
 
 Theo lịch nhóm, lượt F4 có dừng execution trên luồng ký và kích hoạt hợp đồng thật sẽ đo sau 04/12.
+
+### Chạy F4 trên luồng ký hợp đồng
+
+`signed-f4.mjs` dùng luồng 10 bước của `btl-backend/scripts/e2e.mjs`. Chạy đối chứng trên stack local đang hoạt động từ repo audit:
+
+```powershell
+node service/experiments/signed-f4.mjs --project smart-contract --baseline
+```
+
+Cho lượt dừng execution, dùng một project Compose riêng có gateway và RabbitMQ publish trên loopback. Ví dụ khởi động từ `btl-backend`:
+
+```powershell
+$env:GATEWAY_PUBLISH_PORT = '13001'
+$env:RABBITMQ_UI_PORT = '15674'
+docker compose -p tv6-signed-f4 up -d --build --wait
+```
+
+Từ repo audit, chạy `node service/experiments/signed-f4.mjs --project tv6-signed-f4`. Công cụ dừng execution trước chữ ký cuối, xác nhận hợp đồng đã `ACTIVE` và tin đang nằm trong `execution.contracts`, rồi bật lại execution và đo đến khi đọc được gói. Kết quả JSON ghi số mốc dự kiến và thực nhận, ID nhật ký đúng hợp đồng và số tin tăng thêm trong `execution.contracts.dlq`. Đặt `RABBITMQ_PASSWORD` và `E2E_PASSWORD` nếu stack thử đã đổi mật khẩu demo. Dùng `--out` để đặt đường dẫn báo cáo riêng cho mỗi lượt.
+
+Lượt tự động này đo khả năng phục hồi với sự kiện kích hoạt do luồng ký phát. Dùng ca gói lỗi riêng ở quy trình F4 phía trên khi cần chứng minh đường vào DLQ sau ba lần thử.
+
+Lượt đối chứng tự động ngày 01/12 đạt 10/10 bước. Hợp đồng `B010-2026-0003` nhập đủ các mốc 1–4, có đúng một mục audit `IMPORT_SIGNED_CONTRACT` của hợp đồng và có 0 tin tăng thêm trong DLQ execution. Báo cáo local mặc định nằm ở `.data/tv6-signed-f4-baseline.json`.
 
 ## Kiểm tra tích hợp RabbitMQ và Postman (30/11)
 
