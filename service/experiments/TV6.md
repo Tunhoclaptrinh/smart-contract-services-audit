@@ -25,18 +25,26 @@ $env:WORKLOAD_PATH = '/audit-entries'
 k6 run --summary-export f4-baseline.json service/experiments/audit.k6.js
 ```
 
-1. Với stack dev và hợp đồng thử đã chuẩn bị, chốt danh sách ID hợp đồng dự kiến kích hoạt.
-2. Đo baseline với execution hoạt động. Trong lần gây lỗi, dừng execution ngay trước khi hợp đồng
-   fixture ký xong và thêm một message có dữ liệu sai vào hàng đợi test theo quy trình của nhóm.
-3. Bật lại execution, đợi hàng đợi xử lý, đối chiếu danh sách đầu vào với hợp đồng thực sự nhập
-   vào execution. UUID trùng được tính một lần. Xác minh message lỗi vào DLQ và mục tốt sau nó
-   vẫn được xử lý. Lưu ID tương quan thay cho payload nhạy cảm.
-4. So sánh baseline và lần gây lỗi với cùng tải, dataset và thời gian chờ. Ghi số mẫu, p95 và số
-   thiếu dựa trên kết quả thực tế.
+1. Chuẩn bị stack Docker riêng có identity, contract, signing, execution, audit và gateway. Giữ
+   execution hoạt động trong lượt đối chứng. Từ repo backend chạy `node scripts/e2e.mjs` với URL
+   gateway của stack thử, yêu cầu đủ bước 1–10 và ghi JSON `--out`. Ghi ID hợp đồng, số mốc và
+   `requestId` của bước ký cuối, bước nhập execution và bước kiểm audit.
+2. Trong lượt gây lỗi, dùng thư mục `E2E` của collection Postman chung. Tạo hợp đồng mới, chạy đến
+   `14 E2E — Buyer signs step 1` và giữ các biến phiên ký. Kiểm tra `execution.contracts` tồn tại
+   trên RabbitMQ. Dừng riêng execution bằng `docker compose -p <project-thu> stop execution`.
+3. Gửi một phong bì v1 loại `contract.activated` chứa gói sai vào exchange `scw.events` của stack
+   thử. Ghi UUID tin lỗi. Tiếp tục `15 E2E — Supplier signs step 2 -> ACTIVE` và xác nhận hợp đồng
+   chuyển `ACTIVE` khi execution vẫn tắt. Ghi số tin đang chờ ở `execution.contracts`.
+4. Bật lại execution bằng `docker compose -p <project-thu> start execution`. Từ lúc bật, đo thời
+   gian cho đến khi `16 E2E — Execution has imported contract` đọc được đủ số mốc của ID hợp đồng
+   đã chốt. Qua `GET /dlq`, đối chiếu UUID tin lỗi với queue gốc `execution.contracts` và ba lần
+   xử lý. Qua audit, tìm `IMPORT_SIGNED_CONTRACT` theo ID hợp đồng và chờ chuỗi hợp lệ. Đếm ID hợp
+   đồng nhập duy nhất, số thiếu và số tin lỗi. Lưu ID tương quan thay cho token hoặc payload.
+5. Giữ cùng tải, dữ liệu và thời gian chờ ở hai lượt. Thu thời gian từng mẫu nếu cần báo p95.
 
 | Lần | Hợp đồng dự kiến | Hợp đồng đã vào execution | Số thiếu | Lỗi vào DLQ | p95 |
 | --- | --- | --- | --- | --- | --- |
-| Baseline | | | | | |
+| Baseline E2E (01/12) | 1 | 1 | 0 | Chưa đo | Chưa đo |
 | F4 | | | | | |
 
 ## Lighthouse
@@ -164,8 +172,7 @@ container và volume của lượt thử được dọn khi lệnh kết thúc.
 
 Lượt chạy lại bằng script trong repo xác nhận 100/100 bản ghi, 0 mục mất và 0 thư vào DLQ.
 
-Theo lịch nhóm, F4 trên luồng ký và kích hoạt hợp đồng thật sẽ đo sau 04/12 khi signing và
-execution có luồng tích hợp.
+Theo lịch nhóm, lượt F4 có dừng execution trên luồng ký và kích hoạt hợp đồng thật sẽ đo sau 04/12.
 
 ## Kiểm tra tích hợp RabbitMQ và Postman (30/11)
 
@@ -201,11 +208,14 @@ thông tin cần thiết để verify lại sau khi signing đổi khóa.
 
 - `signing@abfb70a` phát `contract.activated` với `data.package`, và `execution@b80e77a` đăng ký
   consumer `execution.contracts` cho sự kiện đó. Gói hợp đồng giữ số đồng ở dạng chuỗi.
-- Luồng tạo phiên ký với contract cần TV2 và TV3 thống nhất API. Signing gọi
-  `GET /contracts/{id}/signing-setup`, còn contract `main` chưa có route này. Nhánh cung cấp
-  điều khoản của TV2 dùng `GET /contracts/{id}/package`. Signing gửi `action` và `sagaId` ở API
-  chuyển trạng thái. DTO trên contract `main` lại yêu cầu `action` và `version`, và chưa nhận
-  `sagaId`, `sealedDocumentId` hay `documentSha256` trong body.
+- Contract `main` đã có `GET /contracts/{id}/package`. Signing #10 đã chuyển sang đọc gói này và
+  gửi đúng action cùng `version` khi khóa, mở khóa và kích hoạt hợp đồng. Chi tiết bản sửa ở
+  `btl-backend/docs/E2E_KET_QUA.md`. Gói điều khoản hiện vẫn cần TV2 bổ sung tên tổ chức và
+  `ruleSet` thật cho bước chấm mốc.
+- TV6 chạy lại lượt đối chứng với PostgreSQL và RabbitMQ trên stack Docker riêng. Cả 10 bước đạt.
+  Hợp đồng `B010-2026-0001` chuyển `ACTIVE` sau hai lượt ký, execution nhập đủ 4 mốc, audit nhận
+  mục từ identity, contract, signing, execution và audit, xác minh hợp lệ cả 7 chuỗi. Mã truy vết
+  cho lượt kiểm audit là `c9d531e6-249c-4bae-86c8-a43ebbb326b8`.
 - Các lượt phát `contract.review_requested`, `contract.agreed`, `signing.step_ready` và
   `contract.activated` đã có trong code nguồn hiện tại. TV2 và TV3 cần bổ sung `data.recipientIds`
   để TV6 kiểm tra thông báo trên luồng thật. Signing `main` chưa có `POST /attestations`.
