@@ -5,8 +5,8 @@
 - `pnpm test` trong repo audit chạy fixture identity và audit với hai kho file riêng và
   `MemoryBus` của chassis. Ca kiểm dùng relay thật của identity, hai dạng trùng, chuỗi bị sửa,
   một mục lỗi được thử ba lần, thông báo chỉ hiện cho người nhận.
-- `pnpm test` trong frontend chạy các màn audit với MSW. Bộ Postman riêng ở
-  `btl-backend/postman/audit.postman_collection.json` có kiểm tra cả đường thành công lẫn lỗi quyền.
+- `pnpm test` trong frontend chạy các màn audit với MSW. Thư mục `TV6 — Audit` trong collection
+  `btl-backend/postman/smart-contract.postman_collection.json` kiểm tra cả đường thành công lẫn lỗi quyền.
 - Audit lưu bản sao nguyên vẹn theo `(source, data.id)`. Nhật ký nội bộ của audit dùng trực tiếp
   chuỗi local, tránh vòng lặp khi ghi bản sao tạo thêm nhật ký. Neo hiện lưu đầu chuỗi trong kho
   audit, phục vụ đối chiếu khi sửa hoặc cắt bản sao sau đó. Cần nơi chứng thực độc lập để phát hiện
@@ -38,10 +38,6 @@ k6 run --summary-export f4-baseline.json service/experiments/audit.k6.js
 | --- | --- | --- | --- | --- | --- |
 | Baseline | | | | | |
 | F4 | | | | | |
-
-Smoke k6 local trên `GET /audit-entries` với hai VU trong năm giây đạt 10/10 request,
-tỷ lệ lỗi 0% và p95 25,35 ms. Lượt này kiểm tra script tải và API trên fixture. Số liệu
-F4 với execution tắt rồi bật lại được ghi ở bảng sau khi chạy stack.
 
 ## Lighthouse
 
@@ -76,16 +72,39 @@ node src/features/audit/tools/screenshots.mjs
 Đặt `WEB_URL` nếu web dùng cổng khác và `SCREENSHOT_DIR` để đổi thư mục đích. Script dùng
 profile tạm và chụp nhật ký, toàn vẹn, DLQ, tổng quan và thông báo.
 
-
 ## Nội dung báo cáo và vấn đáp
 
-### MS 2.4, 4.1 và 4.3
+### MS 2.4 · Đồng bộ và bất đồng bộ
 
-Trang nhật ký gọi audit đồng bộ qua gateway để lấy kết quả phân trang theo quyền. Service nguồn
-ghi mục nhật ký niêm phong cùng giao dịch chính. Relay xử lý riêng và chỉ tiến cursor sau khi
-publish, nên lỗi audit không làm hỏng giao dịch nghiệp vụ. RabbitMQ giao ít nhất một lần. Khi phát
-lại, consumer nhận dạng cùng UUID, còn bản sao dùng cặp nguồn và ID mục gốc để xử lý cả trường hợp
-phong bì có UUID mới.
+```mermaid
+flowchart LR
+    Web -->|HTTP tra cứu| Gateway
+    Gateway -->|HTTP| Identity
+    Gateway -->|HTTP| Audit
+    Identity -.->|audit.entry qua outbox| RabbitMQ
+    Services[Service nghiệp vụ] -.->|audit.entry và sự kiện nghiệp vụ qua outbox| RabbitMQ
+    RabbitMQ -.->|audit.all| Audit
+```
+
+Gateway chờ phản hồi khi web tra cứu. Giao dịch nghiệp vụ hoàn tất sau khi ghi dữ liệu và mục
+audit ở kho của service nguồn. Relay phát sự kiện sang RabbitMQ, rồi audit đọc từ `audit.all`.
+Vì giao dịch nghiệp vụ không chờ audit nhận sự kiện, backlog có thể dồn lại khi audit dừng.
+
+### MS 4.1 · Timeout, thử lại và hành vi khi lỗi
+
+| Đường gọi | Timeout và thử lại | Khi thất bại |
+| --- | --- | --- |
+| Gateway → service | Mặc định 10 giây. Gateway không tự gửi lại. | Gateway trả `503 UPSTREAM_UNAVAILABLE` khi không kết nối được, `504 UPSTREAM_TIMEOUT` khi quá hạn. |
+| Service → service qua `ServiceClient` | Mặc định 3 giây mỗi lần và tối đa hai lần thử lại cho lời gọi idempotent hoặc có khóa chống trùng. | Chassis trả lỗi hạ tầng chuẩn. Service gọi áp dụng trạng thái chờ hoặc bù trừ theo saga. |
+| Outbox → RabbitMQ | Relay thử lại ở chu kỳ tiếp theo khi publish lỗi. | Mục gốc vẫn ở kho service. Relay giữ cursor cho tới khi publish thành công. |
+| RabbitMQ → audit consumer | Handler được thử tối đa ba lần. | Tin lỗi vào DLQ. Người quản trị có thể phát lại vào queue gốc. |
+| Audit → RabbitMQ Management | Tối đa 4 giây mỗi trang khi liệt kê queue. | API DLQ báo `503 DLQ_BROKER_UNAVAILABLE`. |
+
+### MS 4.3 · Bản sao audit và DLQ
+
+RabbitMQ giao ít nhất một lần. Khi phát lại, consumer nhận dạng cùng UUID, còn bản sao dùng cặp
+nguồn và ID mục gốc để xử lý cả trường hợp phong bì có UUID mới. Trang nhật ký lấy bản sao qua API
+phân trang và áp dụng quyền của người đọc.
 
 Audit tính lại SHA-256 trên mục gốc rồi kiểm số thứ tự, liên kết và đầu chuỗi đã neo. Neo Merkle nội bộ
 hữu ích để đối chiếu bản sao. Chứng thực độc lập cần một kho khác để phát hiện khi cả bản sao lẫn neo
@@ -93,8 +112,8 @@ cùng bị chỉnh sửa. Kiểm soát viên chỉ đọc bản tóm tắt thu�
 chuỗi toàn hệ thống. Thông báo chỉ trả về cho người nhận.
 
 Handler lỗi được thử ba lần. Lỗi cuối cùng được ghi metadata và broker đưa message vào DLQ để các
-mục sau tiếp tục. TV1 cần chốt thao tác xác nhận publish thành công vào đúng queue và xác nhận bỏ
-mục DLQ cũ khi replay. Thử nghiệm F4 và bảng định lượng thuộc MS 5.4 và 6.2.
+mục sau tiếp tục. Chassis phát lại vào đúng queue gốc và xác nhận publish trước khi bỏ mục DLQ cũ.
+Thử nghiệm F4 và bảng định lượng thuộc MS 5.4 và 6.2.
 
 ### Kết quả kiểm thử độc lập
 
@@ -108,9 +127,89 @@ mục DLQ cũ khi replay. Thử nghiệm F4 và bảng định lượng thuộc 
 - Gateway báo cả bảy upstream hoạt động. Health của audit xác nhận driver PostgreSQL và RabbitMQ
   có một consumer cho `audit.all`.
 - Hai mục seed đầu của identity bị hụt ở lần chạy đầu vì publisher chạy trước khi hàng đợi audit
-  được bind. Compose nay đợi RabbitMQ mở cổng và đợi audit healthy trước khi khởi động các service
-  phát. Ở stack cách ly với volume mới, audit nhận đủ chuỗi seed `[1, 2]`.
+  được bind. RabbitMQ base khai báo sẵn hàng đợi từ definitions. Service phát chỉ cần broker healthy.
 - Stack chính nhận lại hai mục seed gốc đã niêm phong từ PostgreSQL qua RabbitMQ. Kiểm tra đăng nhập
   qua gateway tìm thấy bản sao đúng `requestId`, chuỗi identity hợp lệ và cả 9 ca HTTP audit đạt.
-- Smoke k6 qua gateway Docker với 2 VU trong 5 giây đạt 10/10 request, tỷ lệ lỗi 0%, p95 39,57 ms.
-  F4 vẫn cần luồng ký và kích hoạt hợp đồng thật của signing và execution.
+- Số đo k6 trước đây là smoke và được lưu riêng khỏi bảng kết quả thí nghiệm.
+
+## F4 identity → audit (30/11)
+
+Thử trên stack Docker cách ly với PostgreSQL, RabbitMQ, identity, audit và gateway. Tắt audit,
+đăng nhập 100 lần qua gateway rồi bật audit và đối chiếu từng `requestId`. Lượt thử dùng
+4 request đồng thời và đặt giới hạn đăng nhập 200/phút cho riêng identity fixture.
+
+Để chạy lại trên Windows hoặc Linux, đặt repo audit, identity và backend cạnh nhau theo tên
+thư mục trong tài liệu nhóm. Cần Node.js 24, Docker Compose và bản backend có cấu hình RabbitMQ
+khai báo trước `audit.all` và `audit.all.dlq`. Từ repo audit, chạy:
+
+```sh
+node service/experiments/identity-f4.mjs
+```
+
+Lệnh mặc định dựng image thử và ghi kết quả vào `.data/tv6-f4-reproduced.json`. Dùng
+`--reuse-images` để dùng lại các image của lượt thử trước. Có thể đổi cổng qua
+`TV6_F4_GATEWAY_PORT` (mặc định 13000) và `TV6_F4_RABBIT_PORT` (mặc định 15673). Các
+container và volume của lượt thử được dọn khi lệnh kết thúc.
+
+| Chỉ số | Kết quả |
+| --- | --- |
+| Đăng nhập thành công khi audit tắt | 100/100 |
+| Mục audit nhận lại | 100/100 |
+| Mục bị mất | 0 |
+| Thư vào DLQ trong F4 | 0 |
+| Thư đang chờ khi audit tắt, tại thời điểm lấy mẫu | 132 |
+| Thời gian gửi 100 lượt đăng nhập | 54,86 giây |
+| Thời gian bật audit lại và qua kiểm tra sức khỏe | 8,73 giây |
+| Thời gian chờ đối chiếu đủ bản ghi sau khi audit đã sẵn sàng | 18,56 giây |
+
+Lượt chạy lại bằng script trong repo xác nhận 100/100 bản ghi, 0 mục mất và 0 thư vào DLQ.
+
+Theo lịch nhóm, F4 trên luồng ký và kích hoạt hợp đồng thật sẽ đo sau 04/12 khi signing và
+execution có luồng tích hợp.
+
+## Kiểm tra tích hợp RabbitMQ và Postman (30/11)
+
+- Queue thử `execution.tv6-fixture` đưa sự kiện vào DLQ sau ba lần xử lý thất bại. Audit liệt kê
+  sự kiện, trả HTTP 200 khi replay, rồi RabbitMQ giao lại đúng một lần vào queue gốc.
+- Với sự kiện thử `signing.step_ready`, người có ID lặp trong `data.recipientIds` nhận một thông
+  báo. Người chỉ có ID trong `data.signerId` nhận 0 thông báo.
+- Newman chạy thư mục `TV6 — Audit` qua gateway. Cả 11 request và 20 phép kiểm tra đều đạt.
+
+## Phối hợp kiểm tra thông báo và neo độc lập
+
+Nhờ chủ repo thêm `data.recipientIds: string[]` vào các sự kiện thông báo trong phong bì v1.
+Service phát lấy ID tài khoản từ dữ liệu nghiệp vụ và có thể dùng `notifyData` của chassis.
+Danh mục sự kiện thông báo nằm trong `btl-backend/packages/contracts/events.json`.
+
+| Chủ repo | Sự kiện cần đối chiếu khi tích hợp |
+| --- | --- |
+| TV2 · contract | `contract.review_requested`, `contract.agreed` |
+| TV3 · signing | `signing.step_ready`, `contract.activated`, `evidence.verified`, `evidence.rejected` |
+| TV4 · execution | `dispute.opened`, `dispute.resolved` |
+| TV5 · decision và payment | `decision.made`, `payment.settled`, `payment.failed` |
+
+Khi từng service phát sự kiện từ luồng thật, TV6 đối chiếu hai tài khoản qua gateway. Tài khoản
+có ID trong `recipientIds` thấy đúng một thông báo theo sự kiện. Tài khoản ngoài danh sách thấy
+0. Ghi lại loại sự kiện và ID tương quan để kiểm tra lại.
+
+Để ghép neo độc lập, TV3 cần bàn giao hợp đồng `POST /attestations`, dữ liệu chính xác được ký,
+định dạng chữ ký, cách lấy khóa công khai và cách tra khóa theo mã khóa nếu có luân chuyển.
+Sau khi ghép, TV6 kiểm tra chữ ký đúng, đầu chuỗi bị đổi, chữ ký bị đổi và khóa sai. Lưu cùng neo
+thông tin cần thiết để verify lại sau khi signing đổi khóa.
+
+## Trạng thái tích hợp ngày 01/12
+
+- `signing@abfb70a` phát `contract.activated` với `data.package`, và `execution@b80e77a` đăng ký
+  consumer `execution.contracts` cho sự kiện đó. Gói hợp đồng giữ số đồng ở dạng chuỗi.
+- Luồng tạo phiên ký với contract cần TV2 và TV3 thống nhất API. Signing gọi
+  `GET /contracts/{id}/signing-setup`, còn contract `main` chưa có route này. Nhánh cung cấp
+  điều khoản của TV2 dùng `GET /contracts/{id}/package`. Signing gửi `action` và `sagaId` ở API
+  chuyển trạng thái. DTO trên contract `main` lại yêu cầu `action` và `version`, và chưa nhận
+  `sagaId`, `sealedDocumentId` hay `documentSha256` trong body.
+- Các lượt phát `contract.review_requested`, `contract.agreed`, `signing.step_ready` và
+  `contract.activated` đã có trong code nguồn hiện tại. TV2 và TV3 cần bổ sung `data.recipientIds`
+  để TV6 kiểm tra thông báo trên luồng thật. Signing `main` chưa có `POST /attestations`.
+- Bộ test audit đạt cả 6 ca và smoke HTTP. Bộ chassis đạt 65/69 ca, 4 ca cần hạ tầng được bỏ qua.
+  Ca `deduplicates activated contracts by package identity and parks an invalid event` của
+  execution đạt với `MemoryBus`, xác nhận phát trùng vẫn chỉ nhập một hợp đồng và một mốc, còn
+  gói sai vào DLQ. Phép thử ghép qua RabbitMQ đang chờ Docker Linux engine sẵn sàng.

@@ -66,17 +66,18 @@ test("audit HTTP routes enforce authentication and their permission matrix", asy
       signal: AbortSignal.timeout(6000),
     });
   try {
-    for (let count = 0; count < 60; count++) {
+    const deadline = Date.now() + 30_000;
+    let ready = false;
+    while (Date.now() < deadline) {
       if (child.exitCode !== null) break;
-      if (
-        await request("/health").then(
-          (res) => res.ok,
-          () => false,
-        )
-      )
-        break;
+      ready = await request("/health").then(
+        (res) => res.ok,
+        () => false,
+      );
+      if (ready) break;
       await wait(100);
     }
+    assert.ok(ready, "Audit HTTP server did not become ready");
     const problem = async (r, status, code) => {
       assert.equal(r.status, status);
       assert.match(r.headers.get("content-type"), /application\/problem\+json/);

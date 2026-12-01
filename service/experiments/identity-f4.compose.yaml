@@ -1,0 +1,21 @@
+services:
+  identity:
+    image: tv6-f4-identity:local
+    environment:
+      AUTH_RATE_LIMIT: "200"
+      DEMO_LOGIN: "true"
+    healthcheck:
+      start_period: 60s
+  audit:
+    image: tv6-f4-audit:local
+  gateway:
+    image: tv6-f4-gateway:local
+    depends_on: !override
+      identity: { condition: service_healthy }
+      audit: { condition: service_healthy }
+    environment:
+      CONTRACT_URL: ""
+      SIGNING_URL: ""
+      EXECUTION_URL: ""
+      DECISION_URL: ""
+      PAYMENT_URL: ""
