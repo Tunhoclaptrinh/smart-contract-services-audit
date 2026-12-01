@@ -196,3 +196,16 @@ có ID trong `recipientIds` thấy đúng một thông báo theo sự kiện. T�
 định dạng chữ ký, cách lấy khóa công khai và cách tra khóa theo mã khóa nếu có luân chuyển.
 Sau khi ghép, TV6 kiểm tra chữ ký đúng, đầu chuỗi bị đổi, chữ ký bị đổi và khóa sai. Lưu cùng neo
 thông tin cần thiết để verify lại sau khi signing đổi khóa.
+
+## Trạng thái tích hợp ngày 01/12
+
+- `signing@abfb70a` phát `contract.activated` với `data.package`, và `execution@b80e77a` đăng ký
+  consumer `execution.contracts` cho sự kiện đó. Gói hợp đồng giữ số đồng ở dạng chuỗi.
+- Luồng tạo phiên ký với contract cần TV2 và TV3 thống nhất API. Signing gọi
+  `GET /contracts/{id}/signing-setup`, còn contract `main` chưa có route này. Nhánh cung cấp
+  điều khoản của TV2 dùng `GET /contracts/{id}/package`. Signing gửi `action` và `sagaId` ở API
+  chuyển trạng thái. DTO trên contract `main` lại yêu cầu `action` và `version`, và chưa nhận
+  `sagaId`, `sealedDocumentId` hay `documentSha256` trong body.
+- Các lượt phát `contract.review_requested`, `contract.agreed`, `signing.step_ready` và
+  `contract.activated` đã có trong code nguồn hiện tại. TV2 và TV3 cần bổ sung `data.recipientIds`
+  để TV6 kiểm tra thông báo trên luồng thật. Signing `main` chưa có `POST /attestations`.
