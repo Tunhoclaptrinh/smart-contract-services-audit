@@ -252,3 +252,21 @@ thông tin cần thiết để verify lại sau khi signing đổi khóa.
   `plannedVnd = "900000000000000001"` và audit nhận đúng một mục `IMPORT_SIGNED_CONTRACT`.
   Người có ID lặp trong `data.recipientIds` nhận một thông báo, tài khoản ngoài danh sách nhận 0.
   Lượt này dùng gói sự kiện thử. F4 trên luồng ký và kích hoạt hợp đồng thật vẫn theo lịch nhóm.
+
+## Thông báo tranh chấp trên stack thật (02/12)
+
+Execution PR #7 phát `dispute.opened` và `dispute.resolved` với `recipientIds` của các thành viên hợp đồng. Lượt đối chứng 10 bước trên Docker với execution `afe3001` tạo hợp đồng `B010-2026-0004`, nhập đủ 4 mốc. Sau đó nhà cung cấp mở tranh chấp và chủ hợp đồng giải quyết qua gateway.
+
+| Sự kiện | Chủ hợp đồng | Nhà cung cấp | Kiểm soát viên | Quản trị cùng tổ chức nhưng ngoài hợp đồng |
+| --- | ---: | ---: | ---: | ---: |
+| `dispute.opened` | 1 | 1 | 1 | 0 |
+| `dispute.resolved` | 1 | 1 | 1 | 0 |
+
+Nhà cung cấp nhận HTTP `403` khi thử giải quyết tranh chấp. Để chạy lại, tạo hợp đồng demo mới bằng `signed-f4.mjs --project smart-contract --baseline` như hướng dẫn phía trên. Từ repo audit, dùng ID hợp đồng vừa tạo:
+
+```powershell
+$contractId = (Get-Content .data/tv6-signed-f4-baseline.json -Raw | ConvertFrom-Json).contractId
+node service/experiments/execution-notifications.mjs --contract $contractId
+```
+
+Ca kiểm cần demo login và đúng ba thành viên do luồng E2E thiết lập. Báo cáo `.data/tv6-execution-notifications.json` ghi ID mốc, ID tranh chấp, hai `requestId` và số thông báo theo tài khoản. Dùng `TV6_GATEWAY_PORT` nếu gateway local chạy khác cổng 3000.
