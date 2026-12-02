@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, resolve } from "node:path";
@@ -48,13 +49,22 @@ const rabbitAuth = Buffer.from(
   `scw:${process.env.RABBITMQ_PASSWORD ?? "scw-dev"}`,
 ).toString("base64");
 
-async function queue(name) {
-  const response = await fetch(`${rabbit}/api/queues/%2F/${name}`, {
-    headers: { authorization: `Basic ${rabbitAuth}` },
+async function broker(path, body) {
+  const response = await fetch(`${rabbit}/api/${path}`, {
+    method: body ? "POST" : "GET",
+    headers: {
+      authorization: `Basic ${rabbitAuth}`,
+      ...(body && { "content-type": "application/json" }),
+    },
+    body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(10_000),
   });
-  assert.ok(response.ok, `RabbitMQ ${name}: HTTP ${response.status}`);
-  const state = await response.json();
+  assert.ok(response.ok, `RabbitMQ ${path}: HTTP ${response.status}`);
+  return response.json();
+}
+
+async function queue(name) {
+  const state = await broker(`queues/%2F/${name}`);
   assert.equal(
     typeof state.messages_ready,
     "number",
@@ -74,11 +84,15 @@ async function waitFor(read, ready, message) {
 }
 
 const executionQueue = "execution.contracts";
-const initialQueue = await queue(executionQueue);
-const initialDlq = (await queue(`${executionQueue}.dlq`)).messages_ready;
+const deadQueue = `${executionQueue}.dlq`;
+const [initialQueue, initialDeadQueue] = await Promise.all([
+  queue(executionQueue),
+  queue(deadQueue),
+]);
+const initialDlq = initialDeadQueue.messages_ready;
 if (!options.baseline) {
   assert.equal(
-    initialQueue.messages_ready,
+    initialQueue.messages_ready + (initialQueue.messages_unacknowledged ?? 0),
     0,
     "Start F4 with an empty execution backlog",
   );
@@ -109,14 +123,40 @@ async function handle(request, reply) {
       (state) => state.consumers === 0,
       "Execution still has an active consumer",
     );
+    const eventId = randomUUID();
+    const publish = await broker("exchanges/%2F/scw.events/publish", {
+      properties: {
+        content_type: "application/json",
+        delivery_mode: 2,
+        message_id: eventId,
+      },
+      routing_key: "contract.activated",
+      payload_encoding: "string",
+      payload: JSON.stringify({
+        id: eventId,
+        type: "contract.activated",
+        version: 1,
+        occurredAt: new Date().toISOString(),
+        source: "signing",
+        organizationId: "OPS",
+        subject: { resource: "contracts", id: eventId },
+        data: { package: null },
+      }),
+    });
+    assert.equal(
+      publish.routed,
+      true,
+      "RabbitMQ did not route the invalid fixture",
+    );
+    observation.invalidEventId = eventId;
   }
   if (executionRead && executionPaused) {
     assert.equal(observation.contractState, "ACTIVE");
     observation.queuedWhileStopped = (
       await waitFor(
         () => queue(executionQueue),
-        (state) => state.messages_ready > initialQueue.messages_ready,
-        "No activation event waiting for execution",
+        (state) => state.messages_ready >= initialQueue.messages_ready + 2,
+        "Expected both the invalid fixture and the signed activation waiting for execution",
       )
     ).messages_ready;
     resumeStarted = performance.now();
@@ -200,6 +240,37 @@ await new Promise((done, fail) => {
   proxy.listen(0, "127.0.0.1", done);
 });
 
+async function gatewayJson(path, options) {
+  const response = await fetch(`${gateway}/api/v1${path}`, {
+    ...options,
+    signal: AbortSignal.timeout(10_000),
+  });
+  assert.ok(response.ok, `Gateway ${path}: HTTP ${response.status}`);
+  return (await response.json()).data;
+}
+
+async function findParkedFixture(eventId) {
+  const admin = await gatewayJson("/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      email: "sysadmin@scw.vn",
+      password: process.env.E2E_PASSWORD ?? "Passw0rd!",
+    }),
+  });
+  for (let page = 1; ; page++) {
+    const data = await gatewayJson(`/dlq?limit=100&page=${page}`, {
+      headers: { authorization: `Bearer ${admin.accessToken}` },
+    });
+    const found = data.items.find(
+      ({ eventId: id, queue: name }) =>
+        id === eventId && name === executionQueue,
+    );
+    if (found) return found;
+    if (page >= data.totalPages) return null;
+  }
+}
+
 try {
   await mkdir(dirname(output), { recursive: true });
   const url = `http://127.0.0.1:${proxy.address().port}/api/v1`;
@@ -214,7 +285,22 @@ try {
   ).catch((error) => ({ stdout: error.stdout, error }));
   if (run.stdout) process.stdout.write(run.stdout);
   const e2e = run.error ? null : JSON.parse(await readFile(rawOutput, "utf8"));
-  const finalDlq = (await queue(`${executionQueue}.dlq`)).messages_ready;
+  let dlqError;
+  if (observation.invalidEventId && !run.error) {
+    try {
+      await waitFor(
+        () => queue(deadQueue),
+        (state) => state.messages_ready > initialDlq,
+        "No message arrived in the execution DLQ",
+      );
+      const parked = await findParkedFixture(observation.invalidEventId);
+      assert.ok(parked, "Audit DLQ does not list the injected event UUID");
+      observation.invalidEventAttempts = parked.attempts;
+    } catch (error) {
+      dlqError = error;
+    }
+  }
+  const finalDlq = (await queue(deadQueue)).messages_ready;
   const report = {
     mode,
     project: options.project,
@@ -233,16 +319,23 @@ try {
   if (proxyError) throw proxyError;
   if (run.error)
     throw new Error(`E2E did not finish successfully. See ${rawOutput}`);
+  if (dlqError) throw dlqError;
   assert.equal(report.e2ePassed, 10);
   assert.equal(report.contractState, "ACTIVE");
   if (!options.baseline) {
-    assert.ok(
-      report.queuedWhileStopped > 0,
-      "No activation backlog observed during the outage",
+    assert.equal(
+      report.queuedWhileStopped,
+      2,
+      "Expected exactly the two activation messages during the outage",
     );
     assert.ok(
       Number.isFinite(report.recoveryMs),
       "Execution recovery was not measured",
+    );
+    assert.equal(
+      report.invalidEventAttempts,
+      3,
+      "The invalid activation must park after three attempts",
     );
   }
   assert.ok(report.expectedMilestones?.length);
@@ -252,7 +345,11 @@ try {
     1,
     "Expected one audit entry for this exact contract import",
   );
-  assert.equal(report.newDeadLetters, 0, `Unexpected DLQ delta. See ${output}`);
+  assert.equal(
+    report.newDeadLetters,
+    options.baseline ? 0 : 1,
+    `Unexpected DLQ delta. See ${output}`,
+  );
   console.log(`Recorded ${mode} measurements in ${output}`);
 } finally {
   proxy.close();
