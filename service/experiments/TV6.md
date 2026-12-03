@@ -45,6 +45,7 @@ k6 run --summary-export f4-baseline.json service/experiments/audit.k6.js
 | Lần | Hợp đồng dự kiến | Hợp đồng đã vào execution | Số thiếu | Lỗi vào DLQ | p95 |
 | --- | --- | --- | --- | --- | --- |
 | Baseline E2E (01/12) | 1 | 1 | 0 | Chưa đo | Chưa đo |
+| Baseline bằng công cụ tự động (01/12) | 1 | 1 | 0 | 0 tin tăng thêm | Chưa đo |
 | F4 | | | | | |
 
 ## Lighthouse
@@ -174,6 +175,28 @@ Lượt chạy lại bằng script trong repo xác nhận 100/100 bản ghi, 0 m
 
 Theo lịch nhóm, lượt F4 có dừng execution trên luồng ký và kích hoạt hợp đồng thật sẽ đo sau 04/12.
 
+### Chạy F4 trên luồng ký hợp đồng
+
+`signed-f4.mjs` dùng luồng 10 bước của `btl-backend/scripts/e2e.mjs`. Chạy đối chứng trên stack local đang hoạt động từ repo audit:
+
+```powershell
+node service/experiments/signed-f4.mjs --project smart-contract --baseline
+```
+
+Cho lượt dừng execution, dùng một project Compose riêng có gateway và RabbitMQ publish trên loopback. Ví dụ khởi động từ `btl-backend`:
+
+```powershell
+$env:GATEWAY_PUBLISH_PORT = '13001'
+$env:RABBITMQ_UI_PORT = '15674'
+docker compose -p tv6-signed-f4 up -d --build --wait
+```
+
+Từ repo audit, chạy `node service/experiments/signed-f4.mjs --project tv6-signed-f4`. Công cụ dừng execution trước chữ ký cuối, gửi đúng một sự kiện `contract.activated` có phong bì hợp lệ và gói lỗi, rồi xác nhận hợp đồng thật đã `ACTIVE` và cả hai tin đang chờ trong `execution.contracts`. Sau khi bật execution, công cụ đo thời gian nhập đủ mốc, đối chiếu mục audit của đúng hợp đồng và tìm UUID tin lỗi trong `/dlq`. Lượt thử đạt khi thiếu 0 hợp đồng và đúng một tin tăng thêm trong `execution.contracts.dlq` sau ba lần xử lý.
+
+Báo cáo JSON lưu số tin chờ, thời gian phục hồi, mốc dự kiến và thực nhận, ID mục audit, UUID và số lần xử lý tin lỗi. Đặt `RABBITMQ_PASSWORD` và `E2E_PASSWORD` nếu stack thử đã đổi mật khẩu demo. Dùng `--out` để đặt đường dẫn báo cáo riêng cho mỗi lượt. Ca tự động `service/test/signed-f4.test.mjs` kiểm trình tự bằng fixture. Số đo F4 thật vẫn theo lịch sau 04/12.
+
+Lượt đối chứng tự động ngày 01/12 đạt 10/10 bước. Hợp đồng `B010-2026-0003` nhập đủ các mốc 1–4, có đúng một mục audit `IMPORT_SIGNED_CONTRACT` của hợp đồng và có 0 tin tăng thêm trong DLQ execution. Báo cáo local mặc định nằm ở `.data/tv6-signed-f4-baseline.json`.
+
 ## Kiểm tra tích hợp RabbitMQ và Postman (30/11)
 
 - Queue thử `execution.tv6-fixture` đưa sự kiện vào DLQ sau ba lần xử lý thất bại. Audit liệt kê
@@ -229,3 +252,21 @@ thông tin cần thiết để verify lại sau khi signing đổi khóa.
   `plannedVnd = "900000000000000001"` và audit nhận đúng một mục `IMPORT_SIGNED_CONTRACT`.
   Người có ID lặp trong `data.recipientIds` nhận một thông báo, tài khoản ngoài danh sách nhận 0.
   Lượt này dùng gói sự kiện thử. F4 trên luồng ký và kích hoạt hợp đồng thật vẫn theo lịch nhóm.
+
+## Thông báo tranh chấp trên stack thật (02/12)
+
+Execution PR #7 phát `dispute.opened` và `dispute.resolved` với `recipientIds` của các thành viên hợp đồng. Lượt đối chứng 10 bước trên Docker với execution `afe3001` tạo hợp đồng `B010-2026-0004`, nhập đủ 4 mốc. Sau đó nhà cung cấp mở tranh chấp và chủ hợp đồng giải quyết qua gateway.
+
+| Sự kiện | Chủ hợp đồng | Nhà cung cấp | Kiểm soát viên | Quản trị cùng tổ chức nhưng ngoài hợp đồng |
+| --- | ---: | ---: | ---: | ---: |
+| `dispute.opened` | 1 | 1 | 1 | 0 |
+| `dispute.resolved` | 1 | 1 | 1 | 0 |
+
+Nhà cung cấp nhận HTTP `403` khi thử giải quyết tranh chấp. Để chạy lại, tạo hợp đồng demo mới bằng `signed-f4.mjs --project smart-contract --baseline` như hướng dẫn phía trên. Từ repo audit, dùng ID hợp đồng vừa tạo:
+
+```powershell
+$contractId = (Get-Content .data/tv6-signed-f4-baseline.json -Raw | ConvertFrom-Json).contractId
+node service/experiments/execution-notifications.mjs --contract $contractId
+```
+
+Ca kiểm cần demo login và đúng ba thành viên do luồng E2E thiết lập. Báo cáo `.data/tv6-execution-notifications.json` ghi ID mốc, ID tranh chấp, hai `requestId` và số thông báo theo tài khoản. Dùng `TV6_GATEWAY_PORT` nếu gateway local chạy khác cổng 3000.
