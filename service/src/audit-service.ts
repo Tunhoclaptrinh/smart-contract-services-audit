@@ -8,6 +8,7 @@ import {
   Injectable,
   NotFoundException,
   OnApplicationShutdown,
+  PayloadTooLargeException,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import {
@@ -17,10 +18,12 @@ import {
   consume,
   createBus,
   entryHash,
+  MAX_EXPORT,
   merkleRoot,
   scopeOf,
   parsePage,
   Repository,
+  toCsv,
   verifyChain,
   type Actor,
   type EventBus,
@@ -43,6 +46,19 @@ const HASH = /^[a-f0-9]{64}$/;
 const COPY = "audit-copies";
 const ANCHORS = "anchor-jobs";
 const NOTIFICATIONS = "notifications";
+const EXPORT_COLUMNS = [
+  "id",
+  "source",
+  "eventSource",
+  "seq",
+  "action",
+  "resource",
+  "recordId",
+  "createdAt",
+  "requestId",
+  "hash",
+  "prevHash",
+];
 
 interface Copy extends RecordEntity {
   source: ServiceName;
@@ -170,8 +186,9 @@ export class AuditService implements OnApplicationShutdown {
       });
       return;
     }
-    if (event.version !== 1 || event.data.recipientIds === undefined) return;
-    const recipients = event.data.recipientIds;
+    if (event.version !== 1) return;
+    const recipients =
+      event.data.recipientIds === undefined ? [] : event.data.recipientIds;
     if (
       !Array.isArray(recipients) ||
       recipients.some(
@@ -179,32 +196,47 @@ export class AuditService implements OnApplicationShutdown {
       )
     )
       throw new Error("INVALID_NOTIFICATION_RECIPIENT");
-    if (!recipients.length) return;
     if (!Number.isFinite(Date.parse(event.occurredAt)))
       throw new Error("INVALID_EVENT_DATE");
-    await this.repo.mutate(NOTIFICATIONS, (items) => {
-      for (const recipientId of new Set(recipients)) {
-        const id = event.id + ":" + recipientId;
-        if (
-          items.some(
-            (item) =>
-              item.id === id ||
-              (item.id === event.id && item.recipientId === recipientId),
+    await this.repo.transact(
+      recipients.length ? ["audit", NOTIFICATIONS] : ["audit"],
+      (tables) => {
+        const auditId = `event:${event.id}`;
+        if (!tables.audit.some(({ id }) => id === auditId)) {
+          tables.audit.push({
+            ...row(auditId, event.occurredAt),
+            action: event.type,
+            resource: event.subject.resource,
+            recordId: event.subject.id,
+            eventSource: event.source,
+            organizationId: event.organizationId,
+            requestId: event.requestId ?? null,
+          });
+        }
+        for (const recipientId of new Set(recipients)) {
+          const items = tables[NOTIFICATIONS];
+          const id = event.id + ":" + recipientId;
+          if (
+            items.some(
+              (item) =>
+                item.id === id ||
+                (item.id === event.id && item.recipientId === recipientId),
+            )
           )
-        )
-          continue;
-        const entry: Notification = {
-          ...row(id, event.occurredAt),
-          recipientId,
-          organizationId: event.organizationId,
-          type: event.type,
-          subject: event.subject,
-          readAt: null,
-          simulatedEmailAt: new Date().toISOString(),
-        };
-        items.push(entry);
-      }
-    });
+            continue;
+          const entry: Notification = {
+            ...row(id, event.occurredAt),
+            recipientId,
+            organizationId: event.organizationId,
+            type: event.type,
+            subject: event.subject,
+            readAt: null,
+            simulatedEmailAt: new Date().toISOString(),
+          };
+          items.push(entry);
+        }
+      },
+    );
   }
 
   private async records(): Promise<Copy[]> {
@@ -223,28 +255,46 @@ export class AuditService implements OnApplicationShutdown {
   }
 
   async listEntries(actor: Actor, query: Record<string, unknown>) {
+    return page(await this.entryDigests(actor, query.source), query);
+  }
+
+  async exportEntries(actor: Actor, source?: unknown) {
+    const exportScope = scopeOf(actor.role, "audit:export");
+    if (!exportScope) throw new ForbiddenException("PERMISSION_DENIED");
+    const entries = await this.entryDigests(
+      actor,
+      source,
+      exportScope === "all",
+    );
+    if (entries.length > MAX_EXPORT)
+      throw new PayloadTooLargeException("EXPORT_TOO_LARGE");
+    return toCsv(EXPORT_COLUMNS, entries);
+  }
+
+  private async entryDigests(actor: Actor, filter: unknown, allowAll = true) {
     const scope = scopeOf(actor.role, "audit-entries:read");
     if (!scope) throw new ForbiddenException("PERMISSION_DENIED");
-    if (
-      query.source !== undefined &&
-      !SOURCES.includes(query.source as ServiceName)
-    )
+    if (filter !== undefined && !SOURCES.includes(filter as ServiceName))
       throw new BadRequestException("INVALID_OPTION");
     const items = (await this.records())
       .filter(
         ({ source, entry }) =>
-          (!query.source || source === query.source) &&
-          (scope === "all" || entry.organizationId === actor.organizationId) &&
+          (filter === undefined || source === filter) &&
+          ((allowAll && scope === "all") ||
+            entry.organizationId === actor.organizationId) &&
           typeof entry.hash === "string",
       )
       .map(({ source, entry }) => ({
         ...auditDigest(entry),
         source,
+        ...(typeof entry.eventSource === "string" && {
+          eventSource: entry.eventSource,
+        }),
         recordId:
           typeof entry.recordId === "string" ? entry.recordId : entry.id,
         requestId: typeof entry.requestId === "string" ? entry.requestId : null,
       }));
-    return page(items.sort(newest), query);
+    return items.sort(newest);
   }
 
   private async chains() {

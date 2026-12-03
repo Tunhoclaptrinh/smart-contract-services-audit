@@ -8,8 +8,15 @@ import {
   Post,
   Query,
   Req,
+  Res,
 } from "@nestjs/common";
-import { RequirePermission, type SessionRequest } from "@sc/nest-common";
+import {
+  attachmentHeader,
+  RequirePermission,
+  stampedName,
+  type SessionRequest,
+} from "@sc/nest-common";
+import type { Response } from "express";
 import { AuditService } from "./audit-service";
 
 @Controller()
@@ -23,6 +30,24 @@ export class AuditController {
     @Query() query: Record<string, unknown>,
   ) {
     return this.audit.listEntries(user, query);
+  }
+
+  @Get("audit-entries/export")
+  @RequirePermission("audit:export")
+  async exportEntries(
+    @Req() { user }: SessionRequest,
+    @Query("source") source: unknown,
+    @Res() response: Response,
+  ) {
+    const csv = await this.audit.exportEntries(user, source);
+    response.setHeader("Content-Type", "text/csv; charset=utf-8");
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader(
+      "Content-Disposition",
+      attachmentHeader(`${stampedName("audit-entries")}.csv`),
+    );
+    response.send(csv);
   }
 
   @Get("audit/verify")

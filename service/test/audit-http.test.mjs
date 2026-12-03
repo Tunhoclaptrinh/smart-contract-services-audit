@@ -112,6 +112,32 @@ test("audit HTTP routes enforce authentication and their permission matrix", asy
       400,
       "INVALID_PAGINATION",
     );
+    const exported = await request(
+      "/audit-entries/export?source=decision",
+      auditor,
+    );
+    assert.equal(exported.status, 200);
+    assert.match(exported.headers.get("content-type"), /^text\/csv/);
+    assert.match(
+      exported.headers.get("content-disposition"),
+      /^attachment; filename="audit-entries_.*\.csv"/,
+    );
+    assert.match(await exported.text(), /^id,source,eventSource,seq,action/);
+    await problem(
+      await request("/audit-entries/export", admin),
+      403,
+      "PERMISSION_DENIED",
+    );
+    await problem(
+      await request("/audit-entries/export", controller),
+      403,
+      "PERMISSION_DENIED",
+    );
+    await problem(
+      await request("/audit-entries/export?source=other", auditor),
+      400,
+      "INVALID_OPTION",
+    );
     assert.equal(
       (await success(await request("/audit/verify", auditor))).chains.length,
       7,

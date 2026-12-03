@@ -222,6 +222,72 @@ test("TV6 audit service with a real file repository and the chassis MemoryBus", 
     },
   );
   await t.test(
+    "records decision events on the local chain and exports only the filtered digest",
+    async () => {
+      const evaluated = newEvent({
+        type: "decision.made",
+        source: "decision",
+        organizationId: "B010",
+        subject: { resource: "evaluations", id: "=1+1" },
+        data: {
+          recipientIds: [controller.id, controller.id],
+          payableVnd: "90123456789",
+        },
+      });
+      const published = newEvent({
+        type: "rule_set.published",
+        source: "decision",
+        organizationId: "B999",
+        subject: { resource: "rule-sets", id: "rules-v2" },
+        data: { ruleSetId: "rules-v2", version: "2" },
+      });
+      await bus.publish(evaluated);
+      await bus.publish(published);
+      await repo.mutate("processed-messages", (items) => {
+        const index = items.findIndex(
+          ({ id }) => id === `audit.all:${evaluated.id}`,
+        );
+        assert.notEqual(index, -1);
+        items.splice(index, 1);
+      });
+      await bus.publish(evaluated);
+      const journal = (await audit.listEntries(auditor, { source: "audit" }))
+        .items;
+      for (const event of [evaluated, published]) {
+        const matches = journal.filter(({ id }) => id === `event:${event.id}`);
+        assert.equal(matches.length, 1);
+        assert.equal(matches[0].action, event.type);
+        assert.equal(matches[0].eventSource, "decision");
+      }
+      const scoped = (await audit.listEntries(controller, { source: "audit" }))
+        .items;
+      assert.ok(scoped.some(({ id }) => id === `event:${evaluated.id}`));
+      assert.ok(!scoped.some(({ id }) => id === `event:${published.id}`));
+      assert.deepEqual(
+        (await audit.listNotifications(controller, {})).items.map(
+          ({ type }) => type,
+        ),
+        ["decision.made"],
+      );
+      assert.equal(
+        (await audit.verify()).chains.find(({ source }) => source === "audit")
+          .ok,
+        true,
+      );
+      const csv = await audit.exportEntries(auditor, "audit");
+      assert.match(csv, /decision\.made,evaluations,'=1\+1/);
+      assert.match(csv, /rule_set\.published/);
+      assert.doesNotMatch(csv, /90123456789/);
+      assert.ok(
+        chassis
+          .parseCsv(csv)
+          .slice(1)
+          .every((columns) => columns[1] === "audit"),
+      );
+    },
+  );
+
+  await t.test(
     "discovers execution DLQ and replays only to the original queue",
     async () => {
       let allowed = false;
