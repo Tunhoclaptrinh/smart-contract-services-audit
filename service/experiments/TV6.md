@@ -280,3 +280,16 @@ Tải `GET /audit-entries/export?source=audit` qua gateway bằng `auditor@scw.v
 ## Baseline tải nhật ký k6 (03/12)
 
 Trên gateway Docker local, đọc `GET /audit-entries` với tài khoản `AUDITOR`, 2 người dùng ảo và thời lượng 30 giây. Cả 59/59 request trả 200, tỷ lệ lỗi 0%, p95 57,1 ms. Đặt `VUS=2`, `DURATION=30s`, `WORKLOAD_PATH=/audit-entries`, `EXPECTED_STATUSES=200` và token fixture để tái lập. Kết quả local ở `.data/tv6-k6-audit-baseline-2026-12-03.json`. Lượt này đo đường đọc khi stack đang chạy đầy đủ. Bảng kết quả F4 lúc execution dừng cần lượt đo theo lịch nhóm.
+
+## Chạy thử F4 trên luồng ký thật sau khi đồng bộ main (03/12)
+
+Chạy hai lượt trên cùng project `tv6-signed-f4` với backend `2f1f0de`, audit `0ef3d76`, contract `2d72399`, signing `a271b7e` và execution `afe3001`. Mỗi lượt tạo một hợp đồng demo mới.
+
+| Lượt | Hợp đồng | E2E | Tin chờ khi execution dừng | Mốc đã nhập | Hợp đồng mất | DLQ tăng | Phục hồi |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Đối chứng | `B010-2026-0001` | 10/10 | — | 4/4 | 0 | 0 | — |
+| Dừng execution trước chữ ký cuối | `B010-2026-0002` | 10/10 | 2 | 4/4 | 0 | 1 | 9.810 ms |
+
+Hợp đồng ở lượt dừng vẫn lên `ACTIVE`. Thời gian phục hồi tính từ lúc yêu cầu Compose khởi động lại execution đến lần đọc đầu tiên thấy đủ mốc. Audit ghi đúng một mục `IMPORT_SIGNED_CONTRACT` (`17c8d427-45b3-478f-9c98-3c662fa92bf5`). Tin lỗi `31c40a19-f2cc-4db0-ab39-7a107c4eae69` xuất hiện trong `execution.contracts.dlq` sau đúng ba lần xử lý.
+
+Kết quả gốc lưu ở `.data/tv6-2026-12-03-main-baseline.json` và `.data/tv6-2026-12-03-main-outage.json`, kèm tệp `-e2e.json` tương ứng. Bộ Postman `TV6 — Audit` đạt 11/11 request và 20/20 phép kiểm. Kiểm tra thông báo tranh chấp trên hợp đồng đối chứng cũng đạt, với dữ liệu ở `.data/tv6-2026-12-03-main-notifications.json`. Lượt đo F4 chính thức vẫn theo lịch sau 04/12.
