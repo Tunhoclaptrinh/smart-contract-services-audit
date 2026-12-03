@@ -54,6 +54,33 @@ paths:
           description: INVALID_PAGINATION or INVALID_OPTION for an unknown source
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /audit-entries/export:
+    get:
+      tags: [audit]
+      operationId: exportAuditEntries
+      summary: Download the audit journal as CSV
+      description: Requires both audit:export and audit-entries:read. Exports at most 10,000 digests in the caller's scope, newest first. The source filter uses the chain owner.
+      parameters:
+        - name: source
+          in: query
+          schema: { $ref: "#/components/schemas/ServiceName" }
+      responses:
+        "200":
+          description: UTF-8 CSV attachment, with a header even when the result is empty.
+          headers:
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            text/csv:
+              schema: { type: string }
+        "400":
+          $ref: "#/components/responses/Problem"
+          description: INVALID_OPTION for an unknown source
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413":
+          $ref: "#/components/responses/Problem"
+          description: EXPORT_TOO_LARGE if more than 10,000 entries match
   /audit/overview:
     get:
       tags: [audit]
@@ -367,6 +394,9 @@ components:
             description: Id of the original entry within its source,
           }
         source: { $ref: "#/components/schemas/ServiceName" }
+        eventSource:
+          $ref: "#/components/schemas/ServiceName"
+          description: Producer of a business event recorded on the audit service's own chain.
         seq: { type: integer, minimum: 1 }
         prevHash: { $ref: "#/components/schemas/Hash" }
         hash: { $ref: "#/components/schemas/Hash" }

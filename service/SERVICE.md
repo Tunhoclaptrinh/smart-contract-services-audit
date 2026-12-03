@@ -14,7 +14,7 @@
 | --- | --- |
 | `src/main.ts` | Khởi động Nest và gắn consumer trước khi lắng nghe HTTP |
 | `src/audit-controller.ts` | Đăng ký route và các quyền của service |
-| `src/audit-service.ts` | Nhận sự kiện, lưu bản sao, kiểm chuỗi, tạo neo nội bộ, xử lý inbox và replay |
+| `src/audit-service.ts` | Nhận sự kiện, lưu bản sao, xuất CSV, kiểm chuỗi, tạo neo nội bộ, xử lý inbox và replay |
 | `src/broker-queues.ts` | Liệt kê metadata hàng đợi theo virtual host qua RabbitMQ Management API |
 
 ## Sơ đồ luồng
@@ -22,6 +22,7 @@
 ```mermaid
 sequenceDiagram
   participant I as Identity outbox
+  participant E as Decision outbox
   participant Q as RabbitMQ audit.all
   participant A as Audit
   participant D as Kho audit
@@ -29,6 +30,9 @@ sequenceDiagram
   I->>Q: audit.entry
   Q->>A: Phong bì sự kiện
   A->>D: Lưu bản sao theo service nguồn và ID gốc
+  E->>Q: decision.made, rule_set.published
+  Q->>A: Phong bì v1
+  A->>D: Niêm phong metadata, ghi thông báo theo recipientIds
   W->>A: GET /audit-entries
   A->>D: Đọc nhật ký theo quyền
   A-->>W: Danh sách phân trang
@@ -39,7 +43,7 @@ sequenceDiagram
 | Collection | Mục đích |
 | --- | --- |
 | `audit-copies` | Bản sao mục nhật ký từ các service khác, chỉ ghi thêm qua consumer |
-| `audit` | Chuỗi nhật ký nội bộ của audit do chassis niêm phong |
+| `audit` | Chuỗi nhật ký nội bộ do chassis niêm phong, gồm dấu nhận sự kiện nghiệp vụ v1 |
 | `anchor-jobs` | Bản chụp đầu chuỗi và gốc Merkle trong kho audit |
 | `notifications` | Thông báo theo người nhận, thời điểm đọc và mô phỏng email |
 | `processed-messages` | Dấu idempotency do consumer của chassis quản lý |
@@ -54,6 +58,7 @@ Schema request và response ở [openapi.yaml](openapi.yaml). Toàn bộ API dù
 | Phương thức, đường dẫn | Quyền | Mã lỗi chính |
 | --- | --- | --- |
 | `GET /audit-entries` | `AUDITOR` toàn hệ thống, `ADMIN_AUDITOR` trong tổ chức | `PERMISSION_DENIED`, `INVALID_PAGINATION` |
+| `GET /audit-entries/export` | Cần cả `audit:export` và `audit-entries:read`, hiện cấp cho `AUDITOR` | `PERMISSION_DENIED`, `INVALID_OPTION`, `EXPORT_TOO_LARGE` |
 | `GET /audit/overview` | Đã đăng nhập, số đếm theo phạm vi người gọi | `AUTHENTICATION_REQUIRED` |
 | `GET /audit/verify` | `AUDITOR` | `PERMISSION_DENIED` |
 | `GET /audit/anchors` | `AUDITOR`, `SYSTEM_ADMIN` | `PERMISSION_DENIED`, `INVALID_PAGINATION` |
@@ -66,11 +71,13 @@ Schema request và response ở [openapi.yaml](openapi.yaml). Toàn bộ API dù
 Kiểm toàn vẹn trả HTTP 200 kèm trạng thái từng chuỗi. Chuỗi sai, cắt mất đầu chuỗi đã neo hoặc
 đầu chuỗi khác neo có trạng thái `ok: false`.
 
+Export tải CSV UTF-8 với tối đa 10.000 bản tóm tắt trong phạm vi được đọc. Bộ lọc `source` dùng chuỗi sở hữu mục nhật ký như API danh sách. `eventSource` ghi service phát sự kiện nghiệp vụ nếu có. CSV dùng hàm chung để vô hiệu công thức trong ô, giữ thứ tự mới nhất và trả header khi không có dòng.
+
 ## Sự kiện
 
 | Phát | Nhận |
 | --- | --- |
-| `audit.entry` do relay của chassis phát cho các mục nhật ký local | `audit.entry` v1, mọi sự kiện v1 có `data.recipientIds` để tạo thông báo |
+| `audit.entry` do relay của chassis phát cho các mục nhật ký local | `audit.entry` v1 và mọi sự kiện nghiệp vụ v1, gồm `decision.made` và `rule_set.published` |
 
 - [Schema phong bì sự kiện](../packages/contracts/schemas/event-envelope.v1.json) và
   [danh mục sự kiện](../packages/contracts/events.json) là hợp đồng chung.
@@ -82,6 +89,7 @@ Kiểm toàn vẹn trả HTTP 200 kèm trạng thái từng chuỗi. Chuỗi sai
 - Sự kiện v1 chỉ gửi cho các ID được service phát chỉ định trong `data.recipientIds`.
   Ghi một thông báo cho mỗi cặp sự kiện và người nhận. Danh sách thiếu hoặc rỗng không tạo thông báo.
   Danh sách sai kiểu đi theo cơ chế thử lại của chassis. Email chỉ ghi dấu mô phỏng.
+- Mỗi sự kiện nghiệp vụ v1 ghi một mục local theo UUID phong bì, cùng giao dịch với thông báo. Mục chỉ lưu metadata truy vết, `source` của chuỗi là `audit`, còn `eventSource` là service phát. Sự kiện thiếu người nhận vẫn có mục audit. Audit bỏ qua bản sao `audit.entry` của chính mình để tránh phản hồi vòng.
 
 ## Nguồn CodeCash
 

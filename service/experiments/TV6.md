@@ -270,3 +270,13 @@ node service/experiments/execution-notifications.mjs --contract $contractId
 ```
 
 Ca kiểm cần demo login và đúng ba thành viên do luồng E2E thiết lập. Báo cáo `.data/tv6-execution-notifications.json` ghi ID mốc, ID tranh chấp, hai `requestId` và số thông báo theo tài khoản. Dùng `TV6_GATEWAY_PORT` nếu gateway local chạy khác cổng 3000.
+
+## Tích hợp decision và CSV audit (03/12)
+
+Trên Docker, công bố bộ luật demo `TV6_SMOKE_F64795C7` và gửi facts `SCW_MILESTONE_FACTS_V1` theo fixture của decision. Hai lần gửi cùng facts trả cùng `evaluationId`. Audit ghi đúng một mục `decision.made` và một mục `rule_set.published`, đều có `eventSource=decision` trên chuỗi `source=audit`. API xác minh chuỗi audit trả `ok: true`.
+
+Tải `GET /audit-entries/export?source=audit` qua gateway bằng `auditor@scw.vn` trả HTTP 200 và có cả hai mục trong CSV. `sysadmin@scw.vn` và `controller@novaan.vn` nhận 403 vì mỗi tài khoản thiếu một trong hai quyền bắt buộc. Fixture trên Docker dùng facts demo gọi trực tiếp decision. Ca `service/test/audit.test.mjs` kiểm bổ sung khi `decision.made` có danh sách người nhận và khi broker giao lại UUID sau khi mất dấu chống trùng ngoài giao dịch.
+
+## Baseline tải nhật ký k6 (03/12)
+
+Trên gateway Docker local, đọc `GET /audit-entries` với tài khoản `AUDITOR`, 2 người dùng ảo và thời lượng 30 giây. Cả 59/59 request trả 200, tỷ lệ lỗi 0%, p95 57,1 ms. Đặt `VUS=2`, `DURATION=30s`, `WORKLOAD_PATH=/audit-entries`, `EXPECTED_STATUSES=200` và token fixture để tái lập. Kết quả local ở `.data/tv6-k6-audit-baseline-2026-12-03.json`. Lượt này đo đường đọc khi stack đang chạy đầy đủ. Bảng kết quả F4 lúc execution dừng cần lượt đo theo lịch nhóm.
