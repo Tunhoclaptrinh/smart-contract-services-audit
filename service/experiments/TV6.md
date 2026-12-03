@@ -302,3 +302,19 @@ Chạy lại ngày 03/12 sau khi cập nhật backend `df691da` và identity `b8
 | Dừng execution trước chữ ký cuối | `B010-2026-0004` | 10/10 | 2 | 4/4 | 0 | 1 | 9.989 ms |
 
 Audit ghi một mục nhập hợp đồng (`0461ec33-1e3d-41ce-968a-08d6752e7024`). Tin `3e17a417-57b7-467b-8225-2fc526a65c25` vào DLQ sau ba lần xử lý. Kết quả gốc ở `.data/tv6-2026-12-03-latest-baseline.json` và `.data/tv6-2026-12-03-latest-outage.json`.
+
+## Đối chiếu ngoại lệ theo mốc với nhật ký tập trung (03/12)
+
+Chạy execution `7141aee` và audit `b1ff96d` trên project Compose riêng. Đặt `EXECUTION_EXCEPTION_DEMO=true` cho container execution để nạp hợp đồng demo `TV4-EXCEPTION-DEMO`. Dùng một mốc demo chưa có quyết định. Lượt kiểm dùng mốc `TV4-EXCEPTION-DEMO:2` và chứng từ `BIEN-BAN-MAU-2`.
+
+1. Chủ hợp đồng đọc `GET /milestones/{id}/exceptions` và đề xuất vô hiệu chứng từ. Hồ sơ xuất hiện với trạng thái `PROPOSED` và kiểm soát viên bên mua thấy việc `DECIDE_EXCEPTION`.
+2. Nhà cung cấp thử đọc hồ sơ và chủ hợp đồng thử tự duyệt. Cả hai bị chặn HTTP 403 `PERMISSION_DENIED`.
+3. Kiểm soát viên duyệt. Hồ sơ thành `APPROVED`, mốc về `WAITING_EVIDENCE`, và lịch sử giữ chứng từ gốc.
+4. Kiểm toán viên tra `GET /audit-entries?source=execution` theo `requestId` của hai lần ghi. Mỗi lần có đúng một mục `RECORD_MILESTONE_EVENT`. `GET /audit/verify` báo hợp lệ cả 7 chuỗi.
+
+| Thao tác | Request ID | ID mục audit |
+| --- | --- | --- |
+| Đề xuất | `77779d90-ffac-49a0-82a9-25bc40dc1dff` | `05158b08-36e6-4588-8bd2-679277dfa014` |
+| Duyệt | `5c190098-ee4d-494c-b461-d1a7b6945414` | `62aa5fba-9f8a-40ab-b65d-711f48c9bc64` |
+
+Gọi `GET /exceptions` qua gateway bằng tài khoản chủ hợp đồng trả HTTP 404. API theo mốc phục vụ luồng chi tiết. Màn hàng đợi Ngoại lệ của TV6 cần API danh sách tổng hợp từ execution. Kết quả local lưu ở `.data/tv6-exception-audit-check.json`.
