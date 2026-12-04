@@ -347,3 +347,17 @@ Stack riêng `tv6-main-recheck` dùng backend `2e72534`, contract `1592e6b`, sig
 | Dừng Execution trước bước ký cuối | `B010-2026-0005` | 10/10 | 2 | 4/4 | 0 | 1 | 9.926 ms |
 
 Trong lượt dừng Execution, Audit ghi một mục nhập hợp đồng `86fd3a91-500d-4aa4-84de-33aaa614d695`. Tin lỗi chủ động gửi với UUID `b9207309-7f03-4cd0-b8d5-16b09b8769e0` vào DLQ sau ba lần xử lý. Log của lượt thử trước đó cho thấy `GET /contracts/{id}` có thể trả `SIGNING` ngay sau khi bước ký đã hoàn tất, trước khi Contract cập nhật `ACTIVE`. Công cụ F4 đọc lại trạng thái trong khoảng chờ ngắn và chỉ bật Execution sau khi thấy `ACTIVE` cùng đủ hai tin chờ. Kết quả local nằm ở `.data/tv6-main-device-baseline-local22s.json` và `.data/tv6-main-device-outage-poll.json`, kèm tệp `-e2e.json` tương ứng.
+
+## Checklist ghép Execution → Decision → Payment → Audit
+
+Ca `audits decision hashes and payment outcomes without exporting payloads` trong `service/test/audit.test.mjs` dùng phong bì v1 giả lập cho `decision.made` có hai hash, `payment.settled` và `payment.failed`. Ca này kiểm mỗi UUID đi vào nhật ký đúng một lần dù nhận lại, giữ `requestId` và nguồn phát, áp dụng phạm vi tổ chức, gửi mỗi thông báo một lần theo `recipientIds` và giữ các trường payload ngoài CSV. Audit phân loại sự kiện theo nguồn phát và dùng `subject.id` để tra bản ghi.
+
+Khi các adapter chốt nguồn facts đã ký và xác thực Execution gọi Decision, dùng một hợp đồng demo mới trên stack riêng:
+
+1. Thử mốc thiếu facts đã ký. Đối chiếu Execution giữ `PENDING_EVALUATION`, trả `SIGNED_FACTS_UNAVAILABLE` và không tạo reservation hay lệnh chi.
+2. Thử mốc đủ facts. Ghi lại `contractId`, `milestoneId`, `evaluationId` và `orderId` tương ứng. Lưu UUID và `requestId` của từng sự kiện. Decision cần cho phép đối chiếu `factsSha256` và `decisionSha256` của phong bì với hồ sơ đã lưu.
+3. Với `decision.made`, đối chiếu `data.recipientIds` với các `snapshot.members[].userId` có `milestones` chứa sequence đang đánh giá. Ghi lại một tài khoản được phân công và một tài khoản cùng tổ chức ngoài danh sách, có thể dùng thành viên có phạm vi `milestones: null`. Khi Payment có đủ trigger, chạy một lượt `payment.settled` và một lượt `payment.failed`, rồi đối chiếu người nhận với danh sách đã lưu cùng từng lệnh chi.
+4. Với từng UUID, gọi `GET /api/v1/notifications` bằng JWT của hai tài khoản. Tài khoản có ID trong `recipientIds` thấy đúng một bản ghi cho sự kiện; tài khoản ngoài danh sách thấy 0. Trên stack thử nghiệm, giao lại nguyên phong bì v1 với cùng UUID, rồi kiểm lại kết quả 1 và 0.
+5. Kiểm toán viên tra từng UUID trong nhật ký, xác minh chuỗi và tải CSV. Kiểm soát viên tổ chức khác không thấy các bản ghi. CSV chứa thông tin truy vết mà không chứa hai mã băm của Decision hay các trường payload của Payment.
+
+Kết quả kiểm bằng phong bì giả lập đối chiếu 1 thông báo cho người nhận và 0 cho người ngoài danh sách sau khi giao lại cả ba loại sự kiện. Lượt Docker ngày 04/12 ở mục trước dùng facts demo gửi trực tiếp đến Decision. Luồng đủ bốn service chờ nguồn facts đã ký, endpoint, xác thực giữa các service, metadata người nhận và trigger settlement/reconciliation từ TV4/TV5.
