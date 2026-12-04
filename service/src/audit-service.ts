@@ -1,4 +1,10 @@
 import { randomUUID } from "node:crypto";
+import {
+  AnchorAttestations,
+  type AnchorSnapshot,
+  type AnchorHead,
+  type AttestationStatus,
+} from "./anchor-attestations";
 import { AUDIT_QUEUE, brokerQueues } from "./broker-queues";
 import {
   BadRequestException,
@@ -71,14 +77,10 @@ interface Notification extends RecordEntity {
   readAt: string | null;
   simulatedEmailAt: string;
 }
-export interface AnchorHead {
-  source: ServiceName;
-  seq: number;
-  hash: string;
-  merkleRoot?: string;
-}
-interface Anchor extends RecordEntity {
-  heads: AnchorHead[];
+type Anchor = RecordEntity & AnchorSnapshot;
+
+function anchorView({ id, createdAt, heads, attestation }: Anchor) {
+  return { id, createdAt, heads, ...(attestation && { attestation }) };
 }
 
 function row(id: string, at = new Date().toISOString()): RecordEntity {
@@ -139,6 +141,7 @@ function publicNotification({
 @Injectable()
 export class AuditService implements OnApplicationShutdown {
   private bus?: EventBus;
+  private readonly attestations = new AnchorAttestations();
   private readBrokerQueues = brokerQueues;
   constructor(@Inject(Repository) private readonly repo: Repository) {}
 
@@ -309,11 +312,31 @@ export class AuditService implements OnApplicationShutdown {
 
   private async witnesses() {
     const stored = (await this.repo.list(ANCHORS)) as Anchor[];
-    const latest = new Map<ServiceName, AnchorHead>();
+    const latest = new Map<ServiceName, { head: AnchorHead; anchor: Anchor }>();
     for (const anchor of stored.sort(newest))
-      for (const head of anchor.heads)
-        if (!latest.has(head.source)) latest.set(head.source, head);
-    return latest;
+      for (const head of anchor.heads) {
+        const previous = latest.get(head.source);
+        if (
+          !previous ||
+          (previous.anchor.attestation === undefined &&
+            anchor.attestation !== undefined)
+        )
+          latest.set(head.source, { head, anchor });
+      }
+    const keys = new Map();
+    const statuses = new Map<Anchor, Promise<AttestationStatus>>();
+    return new Map(
+      await Promise.all(
+        [...latest].map(async ([source, { head, anchor }]) => {
+          let verification = statuses.get(anchor);
+          if (!verification) {
+            verification = this.attestations.check(anchor, keys);
+            statuses.set(anchor, verification);
+          }
+          return [source, { head, attestation: await verification }] as const;
+        }),
+      ),
+    );
   }
 
   async verify() {
@@ -322,9 +345,15 @@ export class AuditService implements OnApplicationShutdown {
       this.witnesses(),
     ]);
     return {
-      chains: chains.map(({ source, records }) =>
-        this.verifySource(source, records, witnesses.get(source)),
-      ),
+      chains: chains.map(({ source, records }) => {
+        const witness = witnesses.get(source);
+        return this.verifySource(
+          source,
+          records,
+          witness?.head,
+          witness?.attestation,
+        );
+      }),
     };
   }
 
@@ -332,12 +361,18 @@ export class AuditService implements OnApplicationShutdown {
     source: ServiceName,
     records: RecordEntity[],
     witness?: AnchorHead,
+    attestation: AttestationStatus | null = null,
   ) {
     const report = verifyChain(records, witness);
     return {
       source,
       ...report,
-      ok: report.ok && (report.anchor === null || report.anchor === "MATCH"),
+      attestation,
+      ok:
+        report.ok &&
+        (report.anchor === null || report.anchor === "MATCH") &&
+        attestation !== "INVALID" &&
+        attestation !== "UNAVAILABLE",
     };
   }
 
@@ -345,7 +380,7 @@ export class AuditService implements OnApplicationShutdown {
     return page(
       ((await this.repo.list(ANCHORS)) as Anchor[])
         .sort(newest)
-        .map(({ id, createdAt, heads }) => ({ id, createdAt, heads })),
+        .map(anchorView),
       query,
     );
   }
@@ -356,7 +391,13 @@ export class AuditService implements OnApplicationShutdown {
       this.witnesses(),
     ]);
     const heads = chains.flatMap(({ source, records }) => {
-      if (!this.verifySource(source, records, witnesses.get(source)).ok)
+      const witness = witnesses.get(source);
+      if (witness?.attestation === "UNAVAILABLE")
+        throw new ServiceUnavailableException("AUDIT_ATTESTATION_UNAVAILABLE");
+      if (
+        !this.verifySource(source, records, witness?.head, witness?.attestation)
+          .ok
+      )
         throw new ConflictException("AUDIT_CHAIN_INVALID");
       const head = chainHead(records);
       if (!head) return [];
@@ -374,10 +415,12 @@ export class AuditService implements OnApplicationShutdown {
     });
     if (!heads.length) throw new ConflictException("AUDIT_CHAIN_EMPTY");
     const anchor: Anchor = { ...row(randomUUID()), heads };
+    const attestation = await this.attestations.attest(anchor);
+    if (attestation) anchor.attestation = attestation;
     await this.repo.mutate(ANCHORS, (items) => {
       items.push(anchor);
     });
-    return { id: anchor.id, createdAt: anchor.createdAt, heads };
+    return anchorView(anchor);
   }
 
   private ownNotifications(rows: RecordEntity[], actor: Actor) {

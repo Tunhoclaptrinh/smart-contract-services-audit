@@ -229,6 +229,28 @@ có ID trong `recipientIds` thấy đúng một thông báo theo sự kiện. T�
 Sau khi ghép, TV6 kiểm tra chữ ký đúng, đầu chuỗi bị đổi, chữ ký bị đổi và khóa sai. Lưu cùng neo
 thông tin cần thiết để verify lại sau khi signing đổi khóa.
 
+### Ký và xác minh neo qua Signing (04/12)
+
+Chạy Docker riêng với repo cha `5ff255a` và nhánh Signing `8ce4a77`. Signing dùng khóa Ed25519
+dành riêng cho stack thử. Khi triển khai, cấu hình `AUDIT_ATTESTATION_PRIVATE_KEY_FILE` cho Signing
+và đặt thư mục lưu khóa công khai `AUDIT_ATTESTATION_PUBLIC_KEY_DIR` trên volume bền để tra được
+khóa cũ sau khi dựng lại container.
+
+1. Đăng nhập tài khoản quản trị hệ thống demo `sysadmin@scw.vn`, gửi `POST /api/v1/audit/anchors`.
+   Kỳ vọng HTTP 201, có `attestation` với mã băm, chữ ký, thuật toán và `keyId`. Luồng cần có dữ
+   liệu nhật ký từ các lần đăng nhập hoặc từ E2E hợp đồng.
+2. Dùng `auditor@scw.vn` để liệt kê neo và gọi `GET /api/v1/audit/verify`. Các nguồn trong neo
+   đạt `anchor: MATCH`, `attestation: VERIFIED` và `ok: true`.
+3. Thử dùng tài khoản kiểm toán viên để tạo neo, kỳ vọng HTTP 403. Gọi đường ký nội bộ qua
+   gateway, kỳ vọng HTTP 404.
+4. Trên stack thử, đổi khóa Ed25519 của Signing rồi tạo neo thứ hai. Kỳ vọng neo mới có
+   `keyId` khác và khóa cũ vẫn tra được trực tiếp từ Signing, xác minh đúng chữ ký của neo đầu.
+
+Đã chạy qua cả bốn bước. Neo đầu `fa541c8c-6b49-4b8f-a63e-ce4ba7ebba47` và neo sau khi đổi khóa
+`9d192699-6a80-4168-9324-ab0512a2d761` xác minh được trên năm nguồn. Bằng chứng local ở
+`.data/tv6-anchor-rotation.json`. Bộ test Audit kiểm thêm lô mẫu, thay đổi gốc Merkle, chữ ký sai,
+khóa sai và lỗi tra khóa.
+
 ## Trạng thái tích hợp ngày 01/12
 
 - `signing@abfb70a` phát `contract.activated` với `data.package`, và `execution@b80e77a` đăng ký
