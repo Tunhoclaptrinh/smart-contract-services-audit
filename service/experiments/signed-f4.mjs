@@ -112,6 +112,11 @@ async function handle(request, reply) {
   const finalSignature =
     request.method === "POST" &&
     /^\/api\/v1\/signing-sessions\/[^/]+\/steps\/2\/sign$/.test(pathname);
+  const finalDeviceApproval =
+    request.method === "POST" &&
+    /^\/api\/v1\/signing-sessions\/[^/]+\/steps\/2\/challenge$/.test(pathname);
+  const contractRead =
+    request.method === "GET" && /^\/api\/v1\/contracts\/[^/]+$/.test(pathname);
   const executionRead =
     request.method === "GET" && /^\/api\/v1\/executions\/[^/]+$/.test(pathname);
 
@@ -178,22 +183,31 @@ async function handle(request, reply) {
   ]) {
     if (request.headers[key]) headers.set(key, request.headers[key]);
   }
-  const result = await fetch(`${gateway}${request.url}`, {
-    method: request.method,
-    headers,
-    body: parts.length ? Buffer.concat(parts) : undefined,
-    signal: AbortSignal.timeout(25_000),
-  });
-  const body = await result.text();
+  const forward = () =>
+    fetch(`${gateway}${request.url}`, {
+      method: request.method,
+      headers,
+      body: parts.length ? Buffer.concat(parts) : undefined,
+      signal: AbortSignal.timeout(25_000),
+    });
+  let result = await forward();
+  let body = await result.text();
+  if (contractRead && observation.deviceApprovalRequestId) {
+    // The signing step can be SIGNED before Contract applies the activation.
+    for (let retry = 0; retry < 10; retry++) {
+      if (!result.ok || JSON.parse(body).data.state !== "SIGNING") break;
+      await setTimeout(500);
+      result = await forward();
+      body = await result.text();
+    }
+  }
   if (result.ok) {
     const data = JSON.parse(body).data;
     if (finalSignature)
       observation.signatureRequestId = result.headers.get("x-request-id");
-    if (
-      request.method === "GET" &&
-      /^\/api\/v1\/contracts\/[^/]+$/.test(pathname) &&
-      data.state === "ACTIVE"
-    ) {
+    if (finalDeviceApproval && data.status === "APPROVED")
+      observation.deviceApprovalRequestId = result.headers.get("x-request-id");
+    if (contractRead && data.state === "ACTIVE") {
       observation.contractId = data.id;
       observation.contractState = data.state;
       observation.expectedMilestones = data.milestones
