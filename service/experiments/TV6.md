@@ -334,3 +334,15 @@ Chạy trên project Compose riêng `tv6-signed-f4` với backend `126a3d8`, exe
 Phép kiểm decision tạo bộ luật demo `TV6_SMOKE_F7B1F03E` và dùng queue tạm chỉ lắng nghe `decision.made` trên stack thử. UUID phong bì là `ce16e241-3590-459d-9411-d34383ee58fd`. Decision vẫn gửi `recipientIds` rỗng cho facts này. Hai mã băm chứng minh dữ liệu trên RabbitMQ khớp với hồ sơ decision đã lưu. Neo độc lập của audit vẫn cần API chứng thực từ signing.
 
 Kết quả gốc lưu ở `.data/tv6-2026-12-04-baseline.json`, `.data/tv6-dec04-decision-hash-proof.json` và `.data/tv6-dec04-dispute-notifications.json`. Lượt đối chứng ngày 04/12 dùng execution đang chạy. Lượt đo F4 có dừng execution vẫn theo lịch sau 04/12.
+
+## Checklist ghép Execution → Decision → Payment → Audit
+
+Ca `audits decision hashes and payment outcomes without exporting payloads` trong `service/test/audit.test.mjs` dùng phong bì v1 giả lập cho `decision.made` có hai hash, `payment.settled` và `payment.failed`. Ca này kiểm mỗi UUID đi vào nhật ký đúng một lần dù nhận lại, giữ `requestId` và nguồn phát, áp dụng phạm vi tổ chức, gửi mỗi thông báo một lần theo `recipientIds` và giữ các trường payload ngoài CSV. Audit phân loại sự kiện theo nguồn phát và dùng `subject.id` để tra bản ghi.
+
+Khi các adapter chốt nguồn facts đã ký và xác thực Execution gọi Decision, dùng một hợp đồng demo mới trên stack riêng:
+
+1. Thử mốc thiếu facts đã ký. Đối chiếu Execution giữ `PENDING_EVALUATION`, trả `SIGNED_FACTS_UNAVAILABLE` và không tạo reservation hay lệnh chi.
+2. Thử mốc đủ facts. Ghi lại `contractId`, `milestoneId`, `evaluationId` và `orderId` tương ứng. Lưu UUID và `requestId` của từng sự kiện. Decision cần cho phép đối chiếu `factsSha256` và `decisionSha256` của phong bì với hồ sơ đã lưu.
+3. Kiểm một lượt chi thành công và một lượt thất bại nếu Payment đã có cả hai luồng. Kiểm toán viên tra từng UUID trong nhật ký audit và xác minh chuỗi. Kiểm soát viên tổ chức khác không thấy các bản ghi này. Tài khoản có và không có tên trong `recipientIds` lần lượt nhận đúng một và không có thông báo cho cùng UUID.
+
+Kết quả kiểm bằng phong bì giả lập bao phủ phần consumer của TV6. Lượt Docker ngày 04/12 ở mục trước dùng facts demo gửi trực tiếp đến Decision. Luồng đủ bốn service chờ TV2/TV3/TV4/TV5 chốt nguồn facts đã ký, endpoint và xác thực giữa các service.
