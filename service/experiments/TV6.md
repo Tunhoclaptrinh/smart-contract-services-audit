@@ -216,13 +216,35 @@ Danh mục sự kiện thông báo nằm trong `btl-backend/packages/contracts/e
 | Chủ repo | Sự kiện cần đối chiếu khi tích hợp |
 | --- | --- |
 | TV2 · contract | `contract.review_requested`, `contract.agreed` |
-| TV3 · signing | `signing.step_ready`, `contract.activated`, `evidence.verified`, `evidence.rejected` |
+| TV3 · signing | `signing.step_ready`, `contract.activated` (đã đối chiếu trên nhánh PR), `evidence.verified`, `evidence.rejected` |
 | TV4 · execution | `dispute.opened`, `dispute.resolved` |
 | TV5 · decision và payment | `decision.made`, `payment.settled`, `payment.failed` |
 
 Khi từng service phát sự kiện từ luồng thật, TV6 đối chiếu hai tài khoản qua gateway. Tài khoản
 có ID trong `recipientIds` thấy đúng một thông báo theo sự kiện. Tài khoản ngoài danh sách thấy
 0. Ghi lại loại sự kiện và ID tương quan để kiểm tra lại.
+
+### Thông báo kích hoạt hợp đồng trên nhánh Signing #15 (04/12)
+
+Chạy trên project Docker riêng `tv6-signing-delivery` với repo cha `5ff255a`, Signing `65f147d`
+và Execution `dd658ba`. Gateway của stack thử dùng timeout 22 giây. Queue thử lắng nghe
+`contract.activated` từ exchange `scw.events` được tạo trước khi ký hợp đồng.
+
+1. Chạy luồng ký hai bên có xác nhận thiết bị trên hợp đồng mới. Kỳ vọng E2E 10/10, hợp đồng
+   `ACTIVE`, Execution nhập đủ bốn mốc và Audit xác minh hợp lệ bảy chuỗi.
+2. Đọc phong bì `contract.activated` trên queue thử. Kỳ vọng version 1, `recipientIds` chứa đúng
+   `u-owner` và `u-supplier`. Tra cùng UUID trong `GET /api/v1/audit-entries?source=audit` bằng
+   kiểm toán viên. Kỳ vọng một bản ghi, nguồn phát `signing` và đúng ID hợp đồng.
+3. Gọi `GET /api/v1/notifications` cho `owner@novaan.vn`, `supplier@phuminh.vn`,
+   `controller@novaan.vn` và `admin@novaan.vn`. Số thông báo theo UUID kỳ vọng là 1, 1, 0, 0.
+   Kiểm soát viên là thành viên hợp đồng nằm ngoài danh sách người ký.
+4. Giao lại nguyên phong bì cùng UUID trực tiếp vào queue `audit.all` trên stack thử. Sau khi
+   Audit xác nhận xử lý, số thông báo vẫn là 1, 1, 0, 0 và nhật ký vẫn có đúng một bản ghi.
+
+Cả bốn bước đã đạt với hợp đồng `B010-2026-0001` và UUID
+`a546180a-fedb-430d-a4bc-6919e45ea0d3`. Bản ghi Audit có `requestId: null`. Ca này dùng UUID
+để đối chiếu giữa broker, nhật ký và thông báo. Số liệu local ở
+`.data/tv6-signing-delivery-proof.json` và `.data/tv6-signing-delivery-baseline-e2e.json`.
 
 Để ghép neo độc lập, TV3 cần bàn giao hợp đồng `POST /attestations`, dữ liệu chính xác được ký,
 định dạng chữ ký, cách lấy khóa công khai và cách tra khóa theo mã khóa nếu có luân chuyển.
