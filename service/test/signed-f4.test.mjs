@@ -16,6 +16,7 @@ test("F4 observes both queued activations and matches the invalid UUID in audit'
   let paused = false;
   let pending = 0;
   let dead = 0;
+  let contractReads = 0;
   let invalidEvent;
 
   const upstream = createServer(async (req, res) => {
@@ -35,11 +36,18 @@ test("F4 observes both queued activations and matches the invalid UUID in audit'
       body = { routed: true };
     } else if (path.endsWith("/steps/2/sign")) {
       observed.push(["sign", paused]);
+      res.setHeader("x-request-id", "sign-request");
+      body = { data: { status: "PENDING_PROVIDER" } };
+    } else if (path.endsWith("/steps/2/challenge") && req.method === "POST") {
+      observed.push(["approve", paused]);
       pending++;
-      body = { data: {} };
+      res.setHeader("x-request-id", "approve-request");
+      body = { data: { status: "APPROVED" } };
     } else if (path === "/api/v1/contracts/demo") {
+      const state = contractReads++ === 0 ? "SIGNING" : "ACTIVE";
+      observed.push(["contract", state, paused]);
       body = {
-        data: { id: "demo", state: "ACTIVE", milestones: [{ sequence: 1 }] },
+        data: { id: "demo", state, milestones: [{ sequence: 1 }] },
       };
     } else if (path === "/api/v1/executions/demo") {
       observed.push(["read", paused]);
@@ -103,6 +111,7 @@ test("F4 observes both queued activations and matches the invalid UUID in audit'
       assert.equal(args[0], "scripts/e2e.mjs");
       for (const [method, path] of [
         ["POST", "/signing-sessions/demo/steps/2/sign"],
+        ["POST", "/signing-sessions/demo/steps/2/challenge"],
         ["GET", "/contracts/demo"],
         ["GET", "/executions/demo"],
         ["GET", "/audit-entries"],
@@ -136,12 +145,17 @@ test("F4 observes both queued activations and matches the invalid UUID in audit'
     ["stop"],
     ["publish", true, "contract.activated"],
     ["sign", true],
+    ["approve", true],
+    ["contract", "SIGNING", true],
+    ["contract", "ACTIVE", true],
     ["start", 2],
     ["read", false],
   ]);
   assert.equal(invalidEvent.data.package, null);
   const report = JSON.parse(await readFile(output, "utf8"));
   assert.equal(report.invalidEventId, invalidEvent.id);
+  assert.equal(report.signatureRequestId, "sign-request");
+  assert.equal(report.deviceApprovalRequestId, "approve-request");
   assert.equal(report.invalidEventAttempts, 3);
   assert.equal(report.queuedWhileStopped, 2);
   assert.equal(report.missingContracts, 0);

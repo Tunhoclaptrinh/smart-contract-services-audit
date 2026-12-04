@@ -195,6 +195,8 @@ Từ repo audit, chạy `node service/experiments/signed-f4.mjs --project tv6-si
 
 Báo cáo JSON lưu số tin chờ, thời gian phục hồi, mốc dự kiến và thực nhận, ID mục audit, UUID và số lần xử lý tin lỗi. Đặt `RABBITMQ_PASSWORD` và `E2E_PASSWORD` nếu stack thử đã đổi mật khẩu demo. Dùng `--out` để đặt đường dẫn báo cáo riêng cho mỗi lượt. Ca tự động `service/test/signed-f4.test.mjs` kiểm trình tự bằng fixture. Số đo F4 thật vẫn theo lịch sau 04/12.
 
+Khi bước ký cuối yêu cầu xác nhận thiết bị, công cụ vẫn dừng Execution trước khi gửi yêu cầu ký. Báo cáo lưu `signatureRequestId` từ yêu cầu mở lượt ký và `deviceApprovalRequestId` từ yêu cầu xác nhận thiết bị thành công. Sau khi xác nhận, nếu Contract còn `SIGNING`, công cụ đọc lại tối đa 10 lần, cách nhau 500 ms, để chờ chuyển sang `ACTIVE`. Ca tự động kiểm cả hai thao tác ký và xác nhận diễn ra khi Execution đang dừng, hợp đồng thực sự lên `ACTIVE` và hai tin vẫn chờ trước khi bật lại.
+
 Lượt đối chứng tự động ngày 01/12 đạt 10/10 bước. Hợp đồng `B010-2026-0003` nhập đủ các mốc 1–4, có đúng một mục audit `IMPORT_SIGNED_CONTRACT` của hợp đồng và có 0 tin tăng thêm trong DLQ execution. Báo cáo local mặc định nằm ở `.data/tv6-signed-f4-baseline.json`.
 
 ## Kiểm tra tích hợp RabbitMQ và Postman (30/11)
@@ -334,6 +336,17 @@ Chạy trên project Compose riêng `tv6-signed-f4` với backend `126a3d8`, exe
 Phép kiểm decision tạo bộ luật demo `TV6_SMOKE_F7B1F03E` và dùng queue tạm chỉ lắng nghe `decision.made` trên stack thử. UUID phong bì là `ce16e241-3590-459d-9411-d34383ee58fd`. Decision vẫn gửi `recipientIds` rỗng cho facts này. Hai mã băm chứng minh dữ liệu trên RabbitMQ khớp với hồ sơ decision đã lưu. Neo độc lập của audit vẫn cần API chứng thực từ signing.
 
 Kết quả gốc lưu ở `.data/tv6-2026-12-04-baseline.json`, `.data/tv6-dec04-decision-hash-proof.json` và `.data/tv6-dec04-dispute-notifications.json`. Lượt đối chứng ngày 04/12 dùng execution đang chạy. Lượt đo F4 có dừng execution vẫn theo lịch sau 04/12.
+
+### Chạy lại F4 với bước xác nhận thiết bị (04/12)
+
+Stack riêng `tv6-main-recheck` dùng backend `2e72534`, contract `1592e6b`, signing `264706a`, execution `dd658ba` và audit từ `6d3df6a`. Hai lượt đối chứng với timeout gateway mặc định 10 giây gặp HTTP 504 ở bước tạo PDF và mở phiên ký. Trong lượt đầu, log Signing ghi lần lượt 13.277 ms và 14.398 ms cho hai yêu cầu đó. Hai lượt dưới đây dùng `GATEWAY_TIMEOUT_MS=22000` trên gateway của stack thử.
+
+| Lượt | Hợp đồng | E2E | Tin chờ khi Execution dừng | Mốc đã nhập | Hợp đồng mất | DLQ tăng | Phục hồi |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Đối chứng | `B010-2026-0003` | 10/10 | — | 4/4 | 0 | 0 | — |
+| Dừng Execution trước bước ký cuối | `B010-2026-0005` | 10/10 | 2 | 4/4 | 0 | 1 | 9.926 ms |
+
+Trong lượt dừng Execution, Audit ghi một mục nhập hợp đồng `86fd3a91-500d-4aa4-84de-33aaa614d695`. Tin lỗi chủ động gửi với UUID `b9207309-7f03-4cd0-b8d5-16b09b8769e0` vào DLQ sau ba lần xử lý. Log của lượt thử trước đó cho thấy `GET /contracts/{id}` có thể trả `SIGNING` ngay sau khi bước ký đã hoàn tất, trước khi Contract cập nhật `ACTIVE`. Công cụ F4 đọc lại trạng thái trong khoảng chờ ngắn và chỉ bật Execution sau khi thấy `ACTIVE` cùng đủ hai tin chờ. Kết quả local nằm ở `.data/tv6-main-device-baseline-local22s.json` và `.data/tv6-main-device-outage-poll.json`, kèm tệp `-e2e.json` tương ứng.
 
 ## Checklist ghép Execution → Decision → Payment → Audit
 
