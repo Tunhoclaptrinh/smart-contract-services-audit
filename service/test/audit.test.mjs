@@ -288,6 +288,119 @@ test("TV6 audit service with a real file repository and the chassis MemoryBus", 
   );
 
   await t.test(
+    "audits decision hashes and payment outcomes without exporting payloads",
+    async () => {
+      const milestoneId = "contract-2026-01:2";
+      const evaluationId = "evaluation-2026-01";
+      const factsSha256 = "a".repeat(64);
+      const decisionSha256 = "b".repeat(64);
+      const paymentAmount = "9007199254740993";
+      const decision = newEvent({
+        type: "decision.made",
+        source: "decision",
+        organizationId: "B010",
+        subject: { resource: "evaluations", id: evaluationId },
+        data: {
+          milestoneId,
+          evaluationId,
+          decision: "RELEASE",
+          payableVnd: paymentAmount,
+          penaltyVnd: "0",
+          ruleSetVersion: "1.0.0",
+          factsSha256,
+          decisionSha256,
+          recipientIds: [controller.id],
+        },
+      });
+      const settled = newEvent({
+        type: "payment.settled",
+        source: "payment",
+        organizationId: "B010",
+        subject: { resource: "payments", id: "settled-order" },
+        data: {
+          milestoneId,
+          orderId: "settled-order",
+          amountVnd: paymentAmount,
+          recipientIds: [controller.id, controller.id],
+        },
+      });
+      const failed = newEvent({
+        type: "payment.failed",
+        source: "payment",
+        organizationId: "B010",
+        subject: { resource: "payments", id: "failed-order" },
+        data: {
+          milestoneId: "contract-2026-02:1",
+          orderId: "failed-order",
+          reason: "bank-fixture-rejection",
+          recipientIds: [controller.id],
+        },
+      });
+      const events = [decision, settled, failed].map((event) => ({
+        ...event,
+        requestId: `request-${event.subject.id}`,
+      }));
+      for (const event of events) {
+        await bus.publish(event);
+        await bus.publish(event);
+      }
+
+      const journal = (await audit.listEntries(auditor, { source: "audit" }))
+        .items;
+      const ownEntries = (
+        await audit.listEntries(controller, { source: "audit" })
+      ).items;
+      const foreignEntries = (
+        await audit.listEntries(
+          { ...controller, organizationId: "B999" },
+          { source: "audit" },
+        )
+      ).items;
+      const recipient = (await audit.listNotifications(controller, {})).items;
+      const outsider = (await audit.listNotifications(signer, {})).items;
+      for (const event of events) {
+        const id = `event:${event.id}`;
+        const matches = journal.filter((entry) => entry.id === id);
+        assert.equal(matches.length, 1);
+        assert.equal(matches[0].action, event.type);
+        assert.equal(matches[0].eventSource, event.source);
+        assert.equal(matches[0].recordId, event.subject.id);
+        assert.equal(matches[0].requestId, event.requestId);
+        assert.ok(ownEntries.some((entry) => entry.id === id));
+        assert.ok(!foreignEntries.some((entry) => entry.id === id));
+        assert.equal(
+          recipient.filter((item) => item.id === `${event.id}:${controller.id}`)
+            .length,
+          1,
+          `${event.type} delivers exactly one notification after replay`,
+        );
+        assert.equal(
+          outsider.some((item) => item.id === `${event.id}:${signer.id}`),
+          false,
+          `${event.type} skips a same-organization user outside recipientIds`,
+        );
+      }
+      const csv = await audit.exportEntries(auditor, "audit");
+      for (const event of events) {
+        assert.ok(csv.includes(`event:${event.id}`));
+      }
+      for (const value of [
+        factsSha256,
+        decisionSha256,
+        paymentAmount,
+        failed.data.reason,
+      ]) {
+        assert.ok(!csv.includes(value));
+      }
+      assert.equal(
+        (await audit.verify()).chains.find(({ source }) => source === "audit")
+          .ok,
+        true,
+      );
+    },
+  );
+
+  await t.test(
     "discovers execution DLQ and replays only to the original queue",
     async () => {
       let allowed = false;
