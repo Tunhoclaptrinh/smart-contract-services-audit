@@ -309,7 +309,7 @@ test("TV6 audit service with a real file repository and the chassis MemoryBus", 
           ruleSetVersion: "1.0.0",
           factsSha256,
           decisionSha256,
-          recipientIds: [],
+          recipientIds: [controller.id],
         },
       });
       const settled = newEvent({
@@ -371,10 +371,13 @@ test("TV6 audit service with a real file repository and the chassis MemoryBus", 
         assert.equal(
           recipient.filter((item) => item.id === `${event.id}:${controller.id}`)
             .length,
-          event.type === "decision.made" ? 0 : 1,
+          1,
+          `${event.type} delivers exactly one notification after replay`,
         );
-        assert.ok(
-          !outsider.some((item) => item.id === `${event.id}:${signer.id}`),
+        assert.equal(
+          outsider.some((item) => item.id === `${event.id}:${signer.id}`),
+          false,
+          `${event.type} skips a same-organization user outside recipientIds`,
         );
       }
       const csv = await audit.exportEntries(auditor, "audit");
