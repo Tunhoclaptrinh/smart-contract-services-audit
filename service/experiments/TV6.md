@@ -318,3 +318,19 @@ Chạy execution `7141aee` và audit `b1ff96d` trên project Compose riêng. Đ�
 | Duyệt | `5c190098-ee4d-494c-b461-d1a7b6945414` | `62aa5fba-9f8a-40ab-b65d-711f48c9bc64` |
 
 Gọi `GET /exceptions` qua gateway bằng tài khoản chủ hợp đồng trả HTTP 404. API theo mốc phục vụ luồng chi tiết. Màn hàng đợi Ngoại lệ của TV6 cần API danh sách tổng hợp từ execution. Kết quả local lưu ở `.data/tv6-exception-audit-check.json`.
+
+## Kiểm tích hợp trên main mới nhất (04/12)
+
+Chạy trên project Compose riêng `tv6-signed-f4` với backend `126a3d8`, execution `dd658ba`, decision `e8e01de`, payment `f2c0e9d` và audit `d84cc54`.
+
+| Phép kiểm | Kết quả |
+| --- | --- |
+| Đối chứng F4 `signed-f4.mjs --baseline` | E2E 10/10. Hợp đồng `B010-2026-0005` lên `ACTIVE`. Execution nhận đủ 4 mốc, audit ghi đúng một mục nhập `5e8a70a7-8bd4-46b0-aba2-5fee6722e975`, mất 0 hợp đồng và DLQ tăng 0. |
+| Hai mã băm của `decision.made` | `factsSha256` và `decisionSha256` trong phong bì v1 trên RabbitMQ khớp với phản hồi đánh giá ban đầu, phản hồi khi gửi lại cùng facts và kết quả đã lưu đọc theo ID. Gửi lại cùng facts vẫn chỉ có một phong bì cho evaluation `67fe51b5-b9bd-4355-9295-e9d90be17542`. |
+| Decision → audit → CSV | Audit lưu đúng một mục `decision.made` và một mục `rule_set.published`. Chuỗi audit hợp lệ. CSV có hai mục truy vết mà không chứa hai mã băm thuộc payload của decision. `AUDITOR` tải được với HTTP 200. `SYSTEM_ADMIN` và `ADMIN_AUDITOR` nhận HTTP 403. |
+| Thông báo tranh chấp | `dispute.opened` và `dispute.resolved` mỗi loại tạo đúng một thông báo cho từng thành viên trong ba thành viên. Quản trị viên cùng tổ chức ngoài hợp đồng nhận 0. Nhà cung cấp thử giải quyết bị chặn HTTP 403. |
+| Postman `TV6 — Audit` | 14/14 request và 27/27 phép kiểm đạt, gồm tải CSV theo nguồn và hai ca lỗi về quyền hoặc bộ lọc. |
+
+Phép kiểm decision tạo bộ luật demo `TV6_SMOKE_F7B1F03E` và dùng queue tạm chỉ lắng nghe `decision.made` trên stack thử. UUID phong bì là `ce16e241-3590-459d-9411-d34383ee58fd`. Decision vẫn gửi `recipientIds` rỗng cho facts này. Hai mã băm chứng minh dữ liệu trên RabbitMQ khớp với hồ sơ decision đã lưu. Neo độc lập của audit vẫn cần API chứng thực từ signing.
+
+Kết quả gốc lưu ở `.data/tv6-2026-12-04-baseline.json`, `.data/tv6-dec04-decision-hash-proof.json` và `.data/tv6-dec04-dispute-notifications.json`. Lượt đối chứng ngày 04/12 dùng execution đang chạy. Lượt đo F4 có dừng execution vẫn theo lịch sau 04/12.
