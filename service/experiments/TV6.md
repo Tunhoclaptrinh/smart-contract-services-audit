@@ -251,6 +251,28 @@ Cả bốn bước đã đạt với hợp đồng `B010-2026-0001` và UUID
 Sau khi ghép, TV6 kiểm tra chữ ký đúng, đầu chuỗi bị đổi, chữ ký bị đổi và khóa sai. Lưu cùng neo
 thông tin cần thiết để verify lại sau khi signing đổi khóa.
 
+### Nhật ký xác minh chứng từ qua Signing (05/12)
+
+Trên stack Docker riêng `tv6-final`, dùng `owner@novaan.vn` và tài liệu của hợp đồng demo
+`B010-2026-0001` đã ký. Gọi `POST /api/v1/verifications` với `documentId` của tài liệu và lần
+lượt đặt `kind` là `DOCUMENT` và `INVOICE`. Cả hai yêu cầu trả HTTP 202. Đọc kết quả qua
+`GET /api/v1/verifications/{id}` cho đến khi hoàn tất.
+
+| Yêu cầu | Kết quả | Sự kiện Signing được Audit ghi một lần |
+| --- | --- | --- |
+| Kiểm nội dung tài liệu | `VERIFIED` | `evidence.verified`, UUID `c7403b0a-c387-45e2-a03c-7ad9112e3950` |
+| Kiểm theo yêu cầu hóa đơn với cùng tài liệu demo | `REJECTED` với `SIGNATURE_INVALID` | `evidence.rejected`, UUID `adc6709e-00c8-47ba-96be-150944a3c961` |
+
+Kiểm toán viên đối chiếu đúng hai UUID và ID xác minh trong `GET /api/v1/audit-entries?source=audit`.
+Cả bảy chuỗi đều hợp lệ. Signing hiện phát hai sự kiện này chưa có `recipientIds`. Chủ hợp đồng,
+nhà cung cấp và kiểm soát viên đều có 0 thông báo cho từng UUID. Phần gửi thông báo chờ TV3 chốt
+người nhận theo nghiệp vụ. Bằng chứng local nằm ở `.data/tv6-evidence-after-base.json`.
+
+Với cùng hợp đồng demo, Audit cũng ghi đúng một mục nguồn Contract cho mỗi sự kiện
+`contract.review_requested` (`11a084a1-2464-4ec5-b177-9f15f5c5cd5b`) và
+`contract.agreed` (`311b2df0-ff0e-4b18-8902-0b9e5ab2655d`). Hai sự kiện này vẫn chờ TV2
+chốt đối tượng nhận thông báo.
+
 ### Ký và xác minh neo qua Signing (04/12)
 
 Chạy Docker riêng với repo cha `5ff255a` và nhánh Signing `8ce4a77`. Signing dùng khóa Ed25519
