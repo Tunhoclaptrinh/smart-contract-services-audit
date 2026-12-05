@@ -114,7 +114,8 @@ paths:
       summary: Verify the replicated audit chains
       description: >
         AUDITOR only. Recompute the chains and compare against recorded anchors
-        when available. A broken chain is reported in the 200 response.
+        when available. Signed anchors are checked using the Signing key for their keyId.
+        Chain and attestation problems are reported in the 200 response.
       responses:
         "200":
           description: Verification results by source service
@@ -167,7 +168,10 @@ paths:
       tags: [audit]
       operationId: createAuditAnchor
       summary: Create an anchor for the current audit chain heads
-      description: SYSTEM_ADMIN only. Saves an internal snapshot of the current chain heads.
+      description: >-
+        SYSTEM_ADMIN only. Saves the current chain heads as a single batch.
+        With Signing configured, Audit stores the batch only after obtaining
+        and verifying its signature.
       responses:
         "201":
           description: Created anchor
@@ -181,6 +185,12 @@ paths:
         "409":
           $ref: "#/components/responses/Problem"
           description: AUDIT_CHAIN_EMPTY or AUDIT_CHAIN_INVALID
+        "502":
+          $ref: "#/components/responses/Problem"
+          description: AUDIT_ATTESTATION_INVALID
+        "503":
+          $ref: "#/components/responses/Problem"
+          description: AUDIT_ATTESTATION_UNAVAILABLE
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /notifications:
@@ -417,7 +427,8 @@ components:
         hash: { $ref: "#/components/schemas/Hash" }
     ChainReport:
       type: object
-      required: [source, ok, sealed, unsealed, head, firstBroken, anchor]
+      required:
+        [source, ok, sealed, unsealed, head, firstBroken, anchor, attestation]
       properties:
         source: { $ref: "#/components/schemas/ServiceName" }
         ok: { type: boolean }
@@ -435,6 +446,9 @@ components:
             seq: { type: integer, minimum: 1 }
             problem: { enum: [SEQUENCE_GAP, LINK_BROKEN, CONTENT_CHANGED] }
         anchor: { enum: [MATCH, MISMATCH, NOT_FOUND, null] }
+        attestation:
+          description: Signature verification for the selected anchor, or null when there is no anchor.
+          enum: [UNSIGNED, VERIFIED, INVALID, UNAVAILABLE, null]
     Anchor:
       type: object
       required: [id, createdAt, heads]
@@ -451,6 +465,14 @@ components:
                 properties:
                   source: { $ref: "#/components/schemas/ServiceName" }
                   merkleRoot: { $ref: "#/components/schemas/Hash" }
+        attestation:
+          type: object
+          required: [digestSha256, signature, algorithm, keyId]
+          properties:
+            digestSha256: { $ref: "#/components/schemas/Hash" }
+            signature: { type: string, contentEncoding: base64 }
+            algorithm: { const: Ed25519 }
+            keyId: { $ref: "#/components/schemas/Hash" }
     Notification:
       type: object
       required: [id, type, subject, createdAt, readAt]

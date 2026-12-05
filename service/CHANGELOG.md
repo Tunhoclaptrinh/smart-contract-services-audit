@@ -5,6 +5,8 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 
 ## Unreleased
 
+- Ký cả lô neo Audit qua Signing, lưu bằng chứng và xác minh lại bằng khóa công khai theo `keyId`.
+
 - Ghi metadata sự kiện nghiệp vụ v1, gồm `decision.made` và `rule_set.published`, vào chuỗi audit theo UUID.
 - Thêm `GET /audit-entries/export` để tải nhật ký CSV theo quyền và bộ lọc nguồn.
 

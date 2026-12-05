@@ -14,7 +14,8 @@
 | --- | --- |
 | `src/main.ts` | Khởi động Nest và gắn consumer trước khi lắng nghe HTTP |
 | `src/audit-controller.ts` | Đăng ký route và các quyền của service |
-| `src/audit-service.ts` | Nhận sự kiện, lưu bản sao, xuất CSV, kiểm chuỗi, tạo neo nội bộ, xử lý inbox và replay |
+| `src/audit-service.ts` | Nhận sự kiện, lưu bản sao, xuất CSV, kiểm chuỗi, tạo neo, xử lý inbox và replay |
+| `src/anchor-attestations.ts` | Chuẩn hóa lô neo, gọi Signing để ký, tra khóa và xác minh chữ ký |
 | `src/broker-queues.ts` | Liệt kê metadata hàng đợi theo virtual host qua RabbitMQ Management API |
 
 ## Sơ đồ luồng
@@ -44,7 +45,7 @@ sequenceDiagram
 | --- | --- |
 | `audit-copies` | Bản sao mục nhật ký từ các service khác, chỉ ghi thêm qua consumer |
 | `audit` | Chuỗi nhật ký nội bộ do chassis niêm phong, gồm dấu nhận sự kiện nghiệp vụ v1 |
-| `anchor-jobs` | Bản chụp đầu chuỗi và gốc Merkle trong kho audit |
+| `anchor-jobs` | Bản chụp đầu chuỗi, gốc Merkle và bằng chứng ký gồm mã băm, chữ ký, thuật toán, `keyId` |
 | `notifications` | Thông báo theo người nhận, thời điểm đọc và mô phỏng email |
 | `processed-messages` | Dấu idempotency do consumer của chassis quản lý |
 | RabbitMQ `*.dlq` | Danh sách và phát lại thông qua broker, trong cùng virtual host |
@@ -62,7 +63,7 @@ Schema request và response ở [openapi.yaml](openapi.yaml). Toàn bộ API dù
 | `GET /audit/overview` | Đã đăng nhập, số đếm theo phạm vi người gọi | `AUTHENTICATION_REQUIRED` |
 | `GET /audit/verify` | `AUDITOR` | `PERMISSION_DENIED` |
 | `GET /audit/anchors` | `AUDITOR`, `SYSTEM_ADMIN` | `PERMISSION_DENIED`, `INVALID_PAGINATION` |
-| `POST /audit/anchors` | `SYSTEM_ADMIN` | `PERMISSION_DENIED`, `AUDIT_CHAIN_EMPTY`, `AUDIT_CHAIN_INVALID` |
+| `POST /audit/anchors` | `SYSTEM_ADMIN` | `PERMISSION_DENIED`, `AUDIT_CHAIN_EMPTY`, `AUDIT_CHAIN_INVALID`, `AUDIT_ATTESTATION_INVALID` (502), `AUDIT_ATTESTATION_UNAVAILABLE` (503) |
 | `GET /notifications` | Đã đăng nhập, theo chính tài khoản đó | `AUTHENTICATION_REQUIRED`, `INVALID_PAGINATION` |
 | `PATCH /notifications/{id}/read` | Chính người nhận | `NOTIFICATION_NOT_FOUND` |
 | `GET /dlq` | `SYSTEM_ADMIN` | `PERMISSION_DENIED`, `INVALID_PAGINATION` |
@@ -70,6 +71,19 @@ Schema request và response ở [openapi.yaml](openapi.yaml). Toàn bộ API dù
 
 Kiểm toàn vẹn trả HTTP 200 kèm trạng thái từng chuỗi. Chuỗi sai, cắt mất đầu chuỗi đã neo hoặc
 đầu chuỗi khác neo có trạng thái `ok: false`.
+
+Khi tạo neo với Signing đã cấu hình, Audit chuẩn hóa `createdAt` thành UTC, sắp `heads` theo
+`source` và băm SHA-256 trên JSON UTF-8 chuẩn hóa của `{id, createdAt, heads}`. Audit gọi
+`POST /api/v1/internal/audit/attestations` trực tiếp qua `SIGNING_URL` với
+`x-audit-key` lấy từ `AUDIT_SIGNING_KEY`. Signing nhận đúng một `digestSha256`. Audit tra khóa
+qua `GET /api/v1/internal/audit/attestations/keys/{keyId}`, đối chiếu `keyId` với SHA-256 của
+khóa SPKI DER và xác minh Ed25519 trên 32 byte giải mã từ mã băm trước khi lưu.
+
+`GET /audit/verify` ưu tiên neo có chữ ký mới nhất của mỗi chuỗi. Kết quả chữ ký là `VERIFIED`,
+`INVALID`, `UNAVAILABLE`, `UNSIGNED` hoặc `null` khi chưa có neo. Chữ ký sai hoặc khóa chưa
+tra được làm `ok: false`. Neo cũ vẫn đối chiếu được đầu chuỗi. Chế độ chạy riêng không đặt cả hai
+biến cấu hình vẫn có thể tạo neo nội bộ; khi đã cấu hình Signing, lỗi ký hoặc lỗi khóa làm yêu
+cầu thất bại trước khi ghi neo.
 
 Export tải CSV UTF-8 với tối đa 10.000 bản tóm tắt trong phạm vi được đọc. Bộ lọc `source` dùng chuỗi sở hữu mục nhật ký như API danh sách. `eventSource` ghi service phát sự kiện nghiệp vụ nếu có. CSV dùng hàm chung để vô hiệu công thức trong ô, giữ thứ tự mới nhất và trả header khi không có dòng.
 

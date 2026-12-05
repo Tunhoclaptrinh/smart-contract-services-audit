@@ -216,7 +216,7 @@ Danh mục sự kiện thông báo nằm trong `btl-backend/packages/contracts/e
 | Chủ repo | Sự kiện cần đối chiếu khi tích hợp |
 | --- | --- |
 | TV2 · contract | `contract.review_requested`, `contract.agreed` |
-| TV3 · signing | `signing.step_ready`, `contract.activated`, `evidence.verified`, `evidence.rejected` |
+| TV3 · signing | `signing.step_ready`, `contract.activated` (đã đối chiếu trên nhánh PR), `evidence.verified`, `evidence.rejected` |
 | TV4 · execution | `dispute.opened`, `dispute.resolved` |
 | TV5 · decision và payment | `decision.made`, `payment.settled`, `payment.failed` |
 
@@ -224,10 +224,54 @@ Khi từng service phát sự kiện từ luồng thật, TV6 đối chiếu hai
 có ID trong `recipientIds` thấy đúng một thông báo theo sự kiện. Tài khoản ngoài danh sách thấy
 0. Ghi lại loại sự kiện và ID tương quan để kiểm tra lại.
 
+### Thông báo kích hoạt hợp đồng trên nhánh Signing #15 (04/12)
+
+Chạy trên project Docker riêng `tv6-signing-delivery` với repo cha `5ff255a`, Signing `65f147d`
+và Execution `dd658ba`. Gateway của stack thử dùng timeout 22 giây. Queue thử lắng nghe
+`contract.activated` từ exchange `scw.events` được tạo trước khi ký hợp đồng.
+
+1. Chạy luồng ký hai bên có xác nhận thiết bị trên hợp đồng mới. Kỳ vọng E2E 10/10, hợp đồng
+   `ACTIVE`, Execution nhập đủ bốn mốc và Audit xác minh hợp lệ bảy chuỗi.
+2. Đọc phong bì `contract.activated` trên queue thử. Kỳ vọng version 1, `recipientIds` chứa đúng
+   `u-owner` và `u-supplier`. Tra cùng UUID trong `GET /api/v1/audit-entries?source=audit` bằng
+   kiểm toán viên. Kỳ vọng một bản ghi, nguồn phát `signing` và đúng ID hợp đồng.
+3. Gọi `GET /api/v1/notifications` cho `owner@novaan.vn`, `supplier@phuminh.vn`,
+   `controller@novaan.vn` và `admin@novaan.vn`. Số thông báo theo UUID kỳ vọng là 1, 1, 0, 0.
+   Kiểm soát viên là thành viên hợp đồng nằm ngoài danh sách người ký.
+4. Giao lại nguyên phong bì cùng UUID trực tiếp vào queue `audit.all` trên stack thử. Sau khi
+   Audit xác nhận xử lý, số thông báo vẫn là 1, 1, 0, 0 và nhật ký vẫn có đúng một bản ghi.
+
+Cả bốn bước đã đạt với hợp đồng `B010-2026-0001` và UUID
+`a546180a-fedb-430d-a4bc-6919e45ea0d3`. Bản ghi Audit có `requestId: null`. Ca này dùng UUID
+để đối chiếu giữa broker, nhật ký và thông báo. Số liệu local ở
+`.data/tv6-signing-delivery-proof.json` và `.data/tv6-signing-delivery-baseline-e2e.json`.
+
 Để ghép neo độc lập, TV3 cần bàn giao hợp đồng `POST /attestations`, dữ liệu chính xác được ký,
 định dạng chữ ký, cách lấy khóa công khai và cách tra khóa theo mã khóa nếu có luân chuyển.
 Sau khi ghép, TV6 kiểm tra chữ ký đúng, đầu chuỗi bị đổi, chữ ký bị đổi và khóa sai. Lưu cùng neo
 thông tin cần thiết để verify lại sau khi signing đổi khóa.
+
+### Ký và xác minh neo qua Signing (04/12)
+
+Chạy Docker riêng với repo cha `5ff255a` và nhánh Signing `8ce4a77`. Signing dùng khóa Ed25519
+dành riêng cho stack thử. Khi triển khai, cấu hình `AUDIT_ATTESTATION_PRIVATE_KEY_FILE` cho Signing
+và đặt thư mục lưu khóa công khai `AUDIT_ATTESTATION_PUBLIC_KEY_DIR` trên volume bền để tra được
+khóa cũ sau khi dựng lại container.
+
+1. Đăng nhập tài khoản quản trị hệ thống demo `sysadmin@scw.vn`, gửi `POST /api/v1/audit/anchors`.
+   Kỳ vọng HTTP 201, có `attestation` với mã băm, chữ ký, thuật toán và `keyId`. Luồng cần có dữ
+   liệu nhật ký từ các lần đăng nhập hoặc từ E2E hợp đồng.
+2. Dùng `auditor@scw.vn` để liệt kê neo và gọi `GET /api/v1/audit/verify`. Các nguồn trong neo
+   đạt `anchor: MATCH`, `attestation: VERIFIED` và `ok: true`.
+3. Thử dùng tài khoản kiểm toán viên để tạo neo, kỳ vọng HTTP 403. Gọi đường ký nội bộ qua
+   gateway, kỳ vọng HTTP 404.
+4. Trên stack thử, đổi khóa Ed25519 của Signing rồi tạo neo thứ hai. Kỳ vọng neo mới có
+   `keyId` khác và khóa cũ vẫn tra được trực tiếp từ Signing, xác minh đúng chữ ký của neo đầu.
+
+Đã chạy qua cả bốn bước. Neo đầu `fa541c8c-6b49-4b8f-a63e-ce4ba7ebba47` và neo sau khi đổi khóa
+`9d192699-6a80-4168-9324-ab0512a2d761` xác minh được trên năm nguồn. Bằng chứng local ở
+`.data/tv6-anchor-rotation.json`. Bộ test Audit kiểm thêm lô mẫu, thay đổi gốc Merkle, chữ ký sai,
+khóa sai và lỗi tra khóa.
 
 ## Trạng thái tích hợp ngày 01/12
 
