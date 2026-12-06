@@ -193,7 +193,7 @@ docker compose -p tv6-signed-f4 up -d --build --wait
 
 Từ repo audit, chạy `node service/experiments/signed-f4.mjs --project tv6-signed-f4`. Công cụ dừng execution trước chữ ký cuối, gửi đúng một sự kiện `contract.activated` có phong bì hợp lệ và gói lỗi, rồi xác nhận hợp đồng thật đã `ACTIVE` và cả hai tin đang chờ trong `execution.contracts`. Sau khi bật execution, công cụ đo thời gian nhập đủ mốc, đối chiếu mục audit của đúng hợp đồng và tìm UUID tin lỗi trong `/dlq`. Lượt thử đạt khi thiếu 0 hợp đồng và đúng một tin tăng thêm trong `execution.contracts.dlq` sau ba lần xử lý.
 
-Báo cáo JSON lưu số tin chờ, thời gian phục hồi, mốc dự kiến và thực nhận, ID mục audit, UUID và số lần xử lý tin lỗi. Đặt `RABBITMQ_PASSWORD` và `E2E_PASSWORD` nếu stack thử đã đổi mật khẩu demo. Dùng `--out` để đặt đường dẫn báo cáo riêng cho mỗi lượt. Ca tự động `service/test/signed-f4.test.mjs` kiểm trình tự bằng fixture. Số đo F4 thật vẫn theo lịch sau 04/12.
+Báo cáo JSON lưu số tin chờ, thời gian phục hồi, mốc dự kiến và thực nhận, ID mục audit, UUID và số lần xử lý tin lỗi. Đặt `RABBITMQ_PASSWORD` và `E2E_PASSWORD` nếu stack thử đã đổi mật khẩu demo. Dùng `--out` để đặt đường dẫn báo cáo riêng cho mỗi lượt. Ca tự động `service/test/signed-f4.test.mjs` kiểm trình tự bằng fixture. Xem kết quả trên luồng thật ở mục Nghiệm thu F4 ngày 05/12.
 
 Khi bước ký cuối yêu cầu xác nhận thiết bị, công cụ vẫn dừng Execution trước khi gửi yêu cầu ký. Báo cáo lưu `signatureRequestId` từ yêu cầu mở lượt ký và `deviceApprovalRequestId` từ yêu cầu xác nhận thiết bị thành công. Sau khi xác nhận, nếu Contract còn `SIGNING`, công cụ đọc lại tối đa 10 lần, cách nhau 500 ms, để chờ chuyển sang `ACTIVE`. Ca tự động kiểm cả hai thao tác ký và xác nhận diễn ra khi Execution đang dừng, hợp đồng thực sự lên `ACTIVE` và hai tin vẫn chờ trước khi bật lại.
 
@@ -414,6 +414,23 @@ Stack riêng `tv6-main-recheck` dùng backend `2e72534`, contract `1592e6b`, sig
 
 Trong lượt dừng Execution, Audit ghi một mục nhập hợp đồng `86fd3a91-500d-4aa4-84de-33aaa614d695`. Tin lỗi chủ động gửi với UUID `b9207309-7f03-4cd0-b8d5-16b09b8769e0` vào DLQ sau ba lần xử lý. Log của lượt thử trước đó cho thấy `GET /contracts/{id}` có thể trả `SIGNING` ngay sau khi bước ký đã hoàn tất, trước khi Contract cập nhật `ACTIVE`. Công cụ F4 đọc lại trạng thái trong khoảng chờ ngắn và chỉ bật Execution sau khi thấy `ACTIVE` cùng đủ hai tin chờ. Kết quả local nằm ở `.data/tv6-main-device-baseline-local22s.json` và `.data/tv6-main-device-outage-poll.json`, kèm tệp `-e2e.json` tương ứng.
 
+## Nghiệm thu F4 ngày 05/12
+
+Hai lượt trên stack Docker `tv6-final` dùng cùng quy trình ký có xác nhận thiết bị.
+
+| Lượt | Hợp đồng | E2E | Tin chờ lúc Execution dừng | Mốc nhận | Hợp đồng mất | DLQ tăng | Phục hồi |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Đối chứng | `B010-2026-0001` | 10/10 | — | 4/4 | 0 | 0 | — |
+| Dừng Execution trước chữ ký cuối | `B010-2026-0002` | 10/10 | 2 | 4/4 | 0 | 1 | 15.275 ms |
+
+Lượt gây lỗi ghi đúng một mục Audit khi Execution nhập hợp đồng. Tin
+`8c346118-a134-4271-bd4c-c3e73f9dcb3e` vào DLQ sau ba lần xử lý. Kết quả gốc ở
+`.data/tv6-2026-12-05-baseline.json` và `.data/tv6-2026-12-05-outage.json`.
+
+Phép đo k6 sau phục hồi đọc `GET /audit-entries` với 2 người dùng ảo trong 30 giây.
+Cả 56/56 yêu cầu trả HTTP 200, tỷ lệ lỗi 0%, p95 159,12 ms. Số liệu k6 nằm trong
+`.data/tv6-2026-12-05-k6.json`. Bảng F4 ghi riêng thời gian phục hồi Execution.
+
 ## Checklist ghép Execution → Decision → Payment → Audit
 
 Ca `audits decision hashes and payment outcomes without exporting payloads` trong `service/test/audit.test.mjs` dùng phong bì v1 giả lập cho `decision.made` có hai hash, `payment.settled` và `payment.failed`. Ca này kiểm mỗi UUID đi vào nhật ký đúng một lần dù nhận lại, giữ `requestId` và nguồn phát, áp dụng phạm vi tổ chức, gửi mỗi thông báo một lần theo `recipientIds` và giữ các trường payload ngoài CSV. Audit phân loại sự kiện theo nguồn phát và dùng `subject.id` để tra bản ghi.
@@ -427,3 +444,45 @@ Khi các adapter chốt nguồn facts đã ký và xác thực Execution gọi D
 5. Kiểm toán viên tra từng UUID trong nhật ký, xác minh chuỗi và tải CSV. Kiểm soát viên tổ chức khác không thấy các bản ghi. CSV chứa thông tin truy vết mà không chứa hai mã băm của Decision hay các trường payload của Payment.
 
 Kết quả kiểm bằng phong bì giả lập đối chiếu 1 thông báo cho người nhận và 0 cho người ngoài danh sách sau khi giao lại cả ba loại sự kiện. Lượt Docker ngày 04/12 ở mục trước dùng facts demo gửi trực tiếp đến Decision. Luồng đủ bốn service chờ nguồn facts đã ký, endpoint, xác thực giữa các service, metadata người nhận và trigger settlement/reconciliation từ TV4/TV5.
+
+### Nghiệm thu Decision → Audit theo mốc được phân công
+
+Dùng một stack thử có Identity, RabbitMQ và Audit. Chạy Decision từ nhánh
+`feat/tv5-decision-recipient-notifications` trên cùng RabbitMQ với stack thử. Chỉ mở cổng Decision
+trực tiếp trên localhost và đặt cùng `EXECUTION_DECISION_KEY` cho Decision và công cụ kiểm.
+Decision có thể dùng kho bộ nhớ cho lượt này. Gateway vẫn phục vụ các đường đọc Audit và Identity.
+
+```powershell
+$env:TV6_GATEWAY_PORT = '13004'
+$env:TV6_DECISION_PORT = '13006'
+node service/experiments/decision-notifications.mjs
+```
+
+Công cụ gửi facts mẫu tới endpoint nội bộ của Decision, kèm danh sách thành viên có một người mua
+được phân công mốc, một người mua không có phạm vi mốc và một nhà cung cấp. Công cụ gửi lại cùng
+facts với danh sách thành viên khác và đối chiếu cùng `evaluationId`, hai mã băm và một mục
+`decision.made` theo `requestId`. Qua Audit, tài khoản được phân công phải nhận đúng một thông báo,
+hai tài khoản còn lại nhận 0 và cả bảy chuỗi phải hợp lệ. Kết quả lưu tại
+`.data/tv6-decision-notifications.json` hoặc đường dẫn truyền làm đối số.
+
+Ngày 06/12, fixture HTTP xác nhận công cụ chấp nhận kết quả đúng người nhận và báo lỗi khi người
+mua ngoài phạm vi nhận thêm thông báo. Bốn phép kiểm trực tiếp bộ chọn người nhận của Decision
+`f49f0a0` đạt, gồm loại trùng, đối chiếu mốc, bỏ qua người ngoài phạm vi và từ chối dữ liệu
+phân công sai kiểu.
+
+`pnpm test` trên Audit đạt 90 bài nền, 11 bài của service và smoke HTTP. Bốn bài nền cần
+RabbitMQ hoặc PostgreSQL được bỏ qua trong lượt chạy local này. Ba tệp test được chọn trên
+nhánh Decision đạt 26 bài, bỏ qua 10 bài.
+
+Lượt ngày 06/12 dùng API nội bộ thật của Decision `f49f0a0` với kho bộ nhớ. Hai lượt gửi cùng
+facts trả cùng `evaluationId` và chỉ tạo một sự kiện outbox. Giao cùng phong bì hai lần qua
+MemoryBus vào Audit ghi đúng một mục với UUID `c0eb28e6-91f1-4054-899d-d1cc0b6a42de`.
+Người mua được phân công nhận 1 thông báo, người mua ngoài phạm vi và nhà cung cấp nhận 0.
+Cả 7 chuỗi hợp lệ. CSV có mục truy vết và không chứa hai mã băm của Decision.
+Kết quả local nằm tại `.data/tv6-2026-12-06-decision-memorybus.json`.
+
+Lượt Docker qua RabbitMQ chưa có kết quả ngày 06/12. Gateway local hết thời gian chờ và Linux
+engine chưa phản hồi ổn định sau khi khởi động lại Docker Desktop. Nhánh
+`feat/execution-signed-evaluation-terms` của Execution đã gửi phạm vi mốc, còn Contract cần đóng
+gói các điều khoản đánh giá trong snapshot đã ký để chạy từ hợp đồng thật. Payment `main` hiện
+chặn tạo lệnh mới khi thiếu tích hợp S4 và chưa phát `payment.settled` hay `payment.failed`.

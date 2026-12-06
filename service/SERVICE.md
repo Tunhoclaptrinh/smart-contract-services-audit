@@ -117,9 +117,9 @@ Export tải CSV UTF-8 với tối đa 10.000 bản tóm tắt trong phạm vi �
 
 - Quyền đọc tập trung lên bản nháp theo thẻ service. Quyền riêng `audit-entries:read` cấp toàn hệ
   thống cho kiểm toán, theo tổ chức cho kiểm soát viên. Quyền `audit:read` của CRUD cũ có phạm vi khác.
-- Neo hiện nằm trong kho audit. Thiết kế đã chốt dùng `POST /attestations` của signing để ký
-  đầu chuỗi và dùng khóa công khai tin cậy của signing khi kiểm. Tích hợp chữ ký chờ hợp đồng
-  request, response và phân phối khóa từ TV3. Snapshot nội bộ vẫn dùng để đối chiếu chuỗi local.
+- Neo nằm trong kho audit. Khi cấu hình Signing, Audit ký lô đầu chuỗi qua
+  `POST /api/v1/internal/audit/attestations` và tra khóa công khai theo `keyId` khi xác minh.
+  Neo nội bộ vẫn dùng để đối chiếu đầu chuỗi khi chạy riêng hoặc đọc dữ liệu cũ.
 - Khi có BUS_URL, audit dùng RabbitMQ Management API để tìm tất cả `*.dlq` trong cùng vhost.
   Đặt `AUDIT_RABBITMQ_MANAGEMENT_URL` nếu Management API dùng địa chỉ khác. Chassis listDead
   đọc tối đa 1.000 mục mỗi queue và replayDead phát trực tiếp vào queue gốc. Thư thiếu ID hoặc
