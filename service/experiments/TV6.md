@@ -458,6 +458,9 @@ $env:TV6_DECISION_PORT = '13006'
 node service/experiments/decision-notifications.mjs
 ```
 
+Thay `13006` bằng cổng localhost được công bố cho container Decision thử. Công cụ kiểm tra
+`/health` để xác nhận cổng trỏ trực tiếp đến Decision trước khi gửi yêu cầu đánh giá.
+
 Công cụ gửi facts mẫu tới endpoint nội bộ của Decision, kèm danh sách thành viên có một người mua
 được phân công mốc, một người mua không có phạm vi mốc và một nhà cung cấp. Công cụ gửi lại cùng
 facts với danh sách thành viên khác và đối chiếu cùng `evaluationId`, hai mã băm và một mục
@@ -481,8 +484,14 @@ Người mua được phân công nhận 1 thông báo, người mua ngoài ph�
 Cả 7 chuỗi hợp lệ. CSV có mục truy vết và không chứa hai mã băm của Decision.
 Kết quả local nằm tại `.data/tv6-2026-12-06-decision-memorybus.json`.
 
-Lượt Docker qua RabbitMQ chưa có kết quả ngày 06/12. Gateway local hết thời gian chờ và Linux
-engine chưa phản hồi ổn định sau khi khởi động lại Docker Desktop. Nhánh
+Sau khi PostgreSQL phục hồi ngày 06/12, lượt Docker trên stack `tv6-final` đạt qua RabbitMQ thật.
+Decision thử chạy mã `f49f0a0` và trả cùng `evaluationId`
+`ed4917c8-a987-435a-9fcd-fb3035668ba7` cùng hai mã băm khi gửi lại facts với danh sách người nhận
+khác. Audit ghi đúng một mục cho UUID `bc65f568-203a-4ba8-a713-9586f3801fc3` và xác minh 7/7 chuỗi.
+Kết quả người nhận lần lượt là 1, 0 và 0. Báo cáo local ở
+`.data/tv6-2026-12-06-decision-rabbitmq.json`.
+
+Nhánh
 `feat/execution-signed-evaluation-terms` của Execution đã gửi phạm vi mốc, còn Contract cần đóng
 gói các điều khoản đánh giá trong snapshot đã ký để chạy từ hợp đồng thật. Payment `main` hiện
 chặn tạo lệnh mới khi thiếu tích hợp S4 và chưa phát `payment.settled` hay `payment.failed`.

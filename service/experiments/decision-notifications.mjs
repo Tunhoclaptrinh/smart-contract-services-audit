@@ -56,6 +56,13 @@ async function collect(path, actor, matches) {
   }
 }
 
+const health = await api(decision, "/health");
+assert.equal(
+  health.service,
+  "decision",
+  "TV6_DECISION_PORT must point directly to Decision",
+);
+
 const [owner, controller, supplier, auditor] = await Promise.all(
   [
     "owner@novaan.vn",
