@@ -491,7 +491,30 @@ khác. Audit ghi đúng một mục cho UUID `bc65f568-203a-4ba8-a713-9586f3801f
 Kết quả người nhận lần lượt là 1, 0 và 0. Báo cáo local ở
 `.data/tv6-2026-12-06-decision-rabbitmq.json`.
 
-Nhánh
-`feat/execution-signed-evaluation-terms` của Execution đã gửi phạm vi mốc, còn Contract cần đóng
-gói các điều khoản đánh giá trong snapshot đã ký để chạy từ hợp đồng thật. Payment `main` hiện
-chặn tạo lệnh mới khi thiếu tích hợp S4 và chưa phát `payment.settled` hay `payment.failed`.
+Ngày 06/12, lượt chạy trên dùng facts mẫu trong khi các thay đổi để đọc điều khoản đã ký và gửi
+phạm vi thành viên từ Execution chưa được triển khai cùng nhau.
+
+### Nghiệm thu hợp đồng ký thật → Execution → Decision → Audit (07/12)
+
+Stack Docker riêng `tv6-final` dùng Contract `4eb0654`, Signing `bea219c`, Execution `412f4ba`,
+Decision `653d8be` và Audit `a39b844`. Với Contract, Signing và Execution, bản biên dịch mới chạy
+trên lớp runtime sẵn có vì dependency sản xuất không đổi và Docker bị kẹt khi sao chép lớp này.
+Decision và Audit dùng image được build từ Dockerfile của repo.
+
+1. Tạo queue tạm nghe `decision.made` trên exchange `scw.events`. Chạy `scripts/e2e.mjs` của repo
+   cha qua gateway. Hợp đồng `B010-2026-0003` đạt 10/10 bước, lên `ACTIVE` và Execution nhập đủ bốn mốc.
+2. Chờ Execution tự chấm mốc `B010-2026-0003:1`. Decision lưu kết quả `HOLD` với
+   `evaluationId=7c57a503-6b9b-4ace-807a-b6e31976d265`. Phong bì v1 có UUID
+   `51be4536-2c91-4207-a19a-32bf6767d735`, `requestId=e0d02f75-e4e0-4962-9ee9-06d7a206dd78`,
+   actor `service:execution` và tổ chức bên mua `B010`. Hai hash trong phong bì khớp hồ sơ đã lưu.
+3. Đối chiếu `recipientIds` với phân công trong gói hợp đồng. `owner@novaan.vn` và
+   `controller@novaan.vn` nhận mỗi người một thông báo. `supplier@phuminh.vn` và
+   `admin@novaan.vn` đều nhận 0. Giao lại nguyên phong bì vào `audit.all`. Sau khi broker ghi nhận
+   Audit xử lý, số thông báo vẫn là 1, 1, 0, 0 và nhật ký có đúng một mục cho UUID đó.
+4. Dùng kiểm toán viên kiểm 7/7 chuỗi và tải CSV theo nguồn `audit`. CSV có mục truy vết của
+   sự kiện và không chứa hai hash của payload. Thử `approval-preview` trên mốc
+   `B010-2026-0001:1` đã ký trước thay đổi, nhận HTTP 409 `SIGNED_FACTS_UNAVAILABLE`.
+
+Bằng chứng local ở `.data/tv6-2026-12-07-signed-e2e.json` và
+`.data/tv6-2026-12-07-decision-e2e.json`. Phần Payment vẫn chờ S4/settlement và sự kiện thật
+`payment.settled`, `payment.failed`.
