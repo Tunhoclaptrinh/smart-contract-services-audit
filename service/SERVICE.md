@@ -105,14 +105,6 @@ Export tải CSV UTF-8 với tối đa 10.000 bản tóm tắt trong phạm vi �
   Danh sách sai kiểu đi theo cơ chế thử lại của chassis. Email chỉ ghi dấu mô phỏng.
 - Mỗi sự kiện nghiệp vụ v1 ghi một mục local theo UUID phong bì, cùng giao dịch với thông báo. Mục chỉ lưu metadata truy vết, `source` của chuỗi là `audit`, còn `eventSource` là service phát. Sự kiện thiếu người nhận vẫn có mục audit. Audit bỏ qua bản sao `audit.entry` của chính mình để tránh phản hồi vòng.
 
-## Nguồn CodeCash
-
-| Tệp cũ (dưới `../codecash/apps/api/src`) | Áp dụng |
-| --- | --- |
-| `domain/views/activity.ts` | Nhật ký để tra action, mục gốc và thời điểm |
-| `domain/views/integrity.ts`, `trust/service.ts` | Đối chiếu chuỗi và neo, dùng `verifyChain` và `merkleRoot` từ chassis |
-| `notifications.ts` | Trạng thái riêng theo người dùng. BTL lưu dấu đã đọc theo từng thông báo |
-
 ## Rà soát nghiệp vụ
 
 - Quyền đọc tập trung lên bản nháp theo thẻ service. Quyền riêng `audit-entries:read` cấp toàn hệ
@@ -127,7 +119,7 @@ Export tải CSV UTF-8 với tối đa 10.000 bản tóm tắt trong phạm vi �
 - RabbitMQ khai báo trước audit.all, nên producer chạy được khi container audit tắt.
 - Các màn audit, bộ Postman và cách chạy thí nghiệm có ở [bản kiểm TV6](experiments/TV6.md).
 
-## Cải tiến so với CodeCash
+## Cải tiến
 
 Kiểm toàn vẹn riêng từng service, chống trùng khi relay phát lại, và tách màn vận hành DLQ khỏi
 nhật ký đọc thông thường.
